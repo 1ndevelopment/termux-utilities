@@ -142,7 +142,7 @@ apt-get install -y --no-install-recommends \
     xfce4 xfce4-terminal \
     thunar-archive-plugin \
     libasound2 libasound2-plugins \
-    adduser
+    adwaita-qt adduser
 
 # Config libasound2 audio
 ldconfig
