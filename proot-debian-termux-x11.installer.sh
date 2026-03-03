@@ -2,8 +2,7 @@
 # ==============================================
 # Snapdragon / Adreno GPU Accelerated XFCE4
 # Proot Debian Manager for Termux
-# ==============================================
-
+# ==============================================              
 set -euo pipefail
 
 # ------------------------------
@@ -68,6 +67,10 @@ install_deps() {
     pkg update -y && pkg upgrade -y
 
     log "Installing GPU/display/audio dependencies..."
+    # vulkan-loader-android and vulkan-loader-generic conflict — remove the
+    # android variant first. mesa-vulkan-icd-freedreno (Turnip/Adreno) needs
+    # vulkan-loader-generic.
+    pkg remove -y vulkan-loader-android 2>/dev/null || true
     pkg install -y \
         dbus \
         proot \
@@ -75,12 +78,33 @@ install_deps() {
         pulseaudio \
         virglrenderer-android \
         mesa-zink \
-        vulkan-loader-android \
+        vulkan-loader-generic \
         termux-x11-nightly \
-        xkeyboard-config
+        xkeyboard-config \
+        vulkan-tools \
+        mesa-vulkan-icd-freedreno
 
     log "All Termux dependencies installed."
+
+    # Verify Adreno Vulkan ICD (needed by VirGL host for kgsl GPU access)
+    local icd_found=false
+    for p in \
+        "$PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json" \
+        "$PREFIX/share/vulkan/icd.d/freedreno_icd.aarch64.json"
+    do
+        [[ -f "$p" ]] && { log "Adreno ICD found: $p"; icd_found=true; break; }
+    done
+    $icd_found || warn "Adreno Vulkan ICD not found. Try: pkg install mesa-vulkan-icd-freedreno"
+
+    # Verify kgsl node — Adreno GPU kernel interface used on unrooted devices
+    # (/dev/dri/ is permission-denied inside proot without root; kgsl is accessible)
+    if [[ -e /dev/kgsl-3d0 ]]; then
+        log "/dev/kgsl-3d0 present — Adreno kgsl path available for VirGL host."
+    else
+        warn "/dev/kgsl-3d0 not found — GPU acceleration may not be available."
+    fi
 }
+
 
 # ==============================================
 # 2. INSTALL DEBIAN CONTAINER
@@ -112,13 +136,22 @@ Pin-Priority: -10
 EOF
 
     # Container-wide environment
+    # NOTE: GALLIUM_DRIVER=virpipe not zink — on unrooted Snapdragon devices
+    # /dev/dri/ is permission-denied inside proot, causing zink to fail with
+    # "ZINK: failed to choose pdev" / EGL_NOT_INITIALIZED. virpipe routes GL
+    # through the VirGL server on the Termux host, which accesses the Adreno
+    # GPU via /dev/kgsl-3d0 using the Turnip Vulkan driver.
     {
         echo 'XDG_RUNTIME_DIR="/data/data/com.termux/files/usr/tmp"'
-        echo 'GALLIUM_DRIVER=zink'
+        echo 'GALLIUM_DRIVER=virpipe'
+        echo 'MESA_GL_VERSION_OVERRIDE=4.0'
+        echo 'MESA_GLSL_VERSION_OVERRIDE=400'
+        echo 'LIBGL_ALWAYS_SOFTWARE=0'
         echo 'MESA_NO_ERROR=1'
     } >> "$PROOT/etc/environment"
 
-    echo 'GALLIUM_DRIVER=zink' >> "$PROOT/etc/bash.bashrc"
+    echo 'GALLIUM_DRIVER=virpipe' >> "$PROOT/etc/bash.bashrc"
+    echo 'export MESA_GL_VERSION_OVERRIDE=4.0' >> "$PROOT/etc/bash.bashrc"
 
     log "Bootstrapping Debian packages (this may take a while)..."
     proot_run root '
@@ -142,7 +175,9 @@ apt-get install -y --no-install-recommends \
     xfce4 xfce4-terminal \
     thunar-archive-plugin \
     libasound2 libasound2-plugins \
-    adwaita-qt adduser
+    adwaita-qt adduser \
+    mesa-utils mesa-vulkan-drivers \
+    x11-utils
 
 # Config libasound2 audio
 ldconfig
@@ -161,7 +196,8 @@ if [[ ! -d "/lib/gl4es" ]]; then
     cmake --install /tmp/gl4es-port/build
     # /etc/environment is a static key=value file — no shell expansion allowed.
     # Prepend gl4es; the shell profile below handles the dynamic append at login.
-    echo 'LD_LIBRARY_PATH=/lib/gl4es' >> /etc/environment
+    echo 'LD_LIBRARY_PATH=/lib/gl4es${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}' >> /etc/environment
+    echo 'LIBGL_USEVGEM=1' >> /etc/environment
     # For interactive shells, safely prepend without breaking if already set
     echo 'export LD_LIBRARY_PATH="/lib/gl4es${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"' >> /etc/bash.bashrc
     echo 'export LD_LIBRARY_PATH="/lib/gl4es${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"' >> /etc/profile.d/gl4es.sh
@@ -234,13 +270,34 @@ readonly DISPLAY_NUM=":1"
 log()  { echo "[XFCE4] $*"; }
 warn() { echo "[XFCE4][WARN] $*"; }
 
-# GPU — detected once, no loop
-if [[ -f "$VULKAN_ICD" ]]; then
-    log "Adreno Vulkan ICD found -> Zink (hardware acceleration)"
+# GPU driver selection — 3-tier priority:
+#
+# 1. virpipe  — VirGL server running on Termux host using Turnip/kgsl.
+#               Best option for unrooted Snapdragon: host has /dev/kgsl-3d0
+#               access, proot does not need /dev/dri at all.
+#
+# 2. zink     — Direct Vulkan→OpenGL via Zink. Only works if /dev/dri/renderD128
+#               is accessible inside proot (requires root or special permissions).
+#               On stock Moto G / unrooted devices this will fail with:
+#               "ZINK: failed to choose pdev" / EGL_NOT_INITIALIZED.
+#
+# 3. swrast   — Pure software fallback. No GPU. Always works but slow.
+#
+if [[ -S "$TERMUX_TMP/.virgl_test" ]] || pkill -0 -x virgl_test_server 2>/dev/null; then
+    log "VirGL server detected -> virpipe (Adreno 710 via host Turnip/kgsl)"
+    export GALLIUM_DRIVER=virpipe
+    export MESA_GL_VERSION_OVERRIDE=4.0
+    export MESA_GLSL_VERSION_OVERRIDE=400
+elif [[ -f "$VULKAN_ICD" ]] && [[ -e "/dev/dri/renderD128" ]]; then
+    log "/dev/dri accessible + Vulkan ICD found -> zink (direct hardware)"
     export GALLIUM_DRIVER=zink
     export VK_ICD_FILENAMES="$VULKAN_ICD"
+    export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
+    export MESA_GLES_VERSION_OVERRIDE=3.2
+    export ZINK_DESCRIPTORS=lazy
 else
-    warn "No Vulkan ICD found -> swrast (software rendering)"
+    warn "No VirGL server and /dev/dri inaccessible -> swrast (software)"
+    warn "For GPU acceleration, start run-debian-x11 from Termux instead."
     export GALLIUM_DRIVER=swrast
 fi
 
@@ -248,14 +305,12 @@ export DISPLAY="$DISPLAY_NUM"
 export XDG_RUNTIME_DIR="$TERMUX_TMP"
 export PULSE_SERVER=127.0.0.1
 export MESA_NO_ERROR=1
-export MESA_GL_VERSION_OVERRIDE=4.3COMPAT
-export MESA_GLES_VERSION_OVERRIDE=3.2
-export ZINK_DESCRIPTORS=lazy
+export LIBGL_ALWAYS_SOFTWARE=0
 export DBUS_FATAL_WARNINGS=0
 
-log "Display          : $DISPLAY"
-log "GPU driver       : $GALLIUM_DRIVER"
-log "XDG_RUNTIME_DIR  : $XDG_RUNTIME_DIR"
+log "Display         : $DISPLAY"
+log "GPU driver      : $GALLIUM_DRIVER"
+log "XDG_RUNTIME_DIR : $XDG_RUNTIME_DIR"
 log "Starting XFCE4..."
 
 exec dbus-launch --exit-with-session xfce4-session
@@ -325,8 +380,48 @@ start_x11() {
 
 start_virgl() {
     log "Starting VirGL render server..."
-    nohup virgl_test_server --use-egl-surfaceless --use-gles > "$XTMP/virgl.log" 2>&1 & disown $!
-    sleep 1
+
+    # Search both common ICD locations (package version dependent)
+    local icd=""
+    for candidate in \
+        "$PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json" \
+        "$PREFIX/share/vulkan/icd.d/freedreno_icd.aarch64.json"
+    do
+        [[ -f "$candidate" ]] && { icd="$candidate"; break; }
+    done
+
+    if [[ -n "$icd" ]]; then
+        log "Adreno Vulkan ICD: $icd"
+        # Launch VirGL with Turnip/kgsl backend — no /dev/dri needed
+        nohup env \
+            VK_ICD_FILENAMES="$icd" \
+            MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 \
+            TU_DEBUG=noconform \
+            virgl_test_server --use-egl-surfaceless --use-gles \
+            > "$XTMP/virgl.log" 2>&1 & disown $!
+    else
+        warn "No Adreno Vulkan ICD found — starting VirGL without explicit ICD."
+        warn "GPU acceleration may fall back to software. Install mesa-vulkan-icd-freedreno."
+        nohup virgl_test_server --use-egl-surfaceless --use-gles \
+            > "$XTMP/virgl.log" 2>&1 & disown $!
+    fi
+
+    # Wait and verify socket was created
+    local retries=0
+    while [[ $retries -lt 5 ]]; do
+        sleep 1
+        if [[ -S "$XTMP/.virgl_test" ]]; then
+            log "VirGL socket ready: $XTMP/.virgl_test"
+            return 0
+        fi
+        (( retries++ ))
+    done
+
+    warn "VirGL socket not found after 5s. Check log: $XTMP/virgl.log"
+    warn "XFCE4 will launch but GPU acceleration may not be active."
+    cat "$XTMP/virgl.log" 2>/dev/null | tail -5 | while IFS= read -r line; do
+        warn "virgl: $line"
+    done
 }
 
 main() {
