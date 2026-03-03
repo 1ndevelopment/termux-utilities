@@ -52,6 +52,8 @@ resolve_to_hosts mirror.vern.cc
 resolve_to_hosts termux.danyael.xyz
 resolve_to_hosts dl.kcubeterm.com
 resolve_to_hosts gnlug.org
+resolve_to_hosts github.com
+resolve_to_hosts codeberg.org
 
 nsenter -t $PID -n -- \
   su $TERMUX_USER -c "PREFIX=/data/data/com.termux/files/usr \
