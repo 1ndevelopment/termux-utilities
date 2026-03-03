@@ -141,7 +141,11 @@ apt-get install -y --no-install-recommends \
     terminator \
     xfce4 xfce4-terminal \
     thunar-archive-plugin \
+    libasound2 libasound2-plugins \
     adduser
+
+# Config libasound2 audio
+ldconfig
 
 # Secondary pass to catch any held-back packages
 apt-get upgrade -y -qq
@@ -391,9 +395,9 @@ uninstall() {
 # ==============================================
 print_menu() {
     echo
-    echo -e "${CYAN}╔══════════════════════════════════════╗${NC}"
-    echo -e "${CYAN}║  Proot Debian / Adreno GPU Manager   ║${NC}"
-    echo -e "${CYAN}╚══════════════════════════════════════╝${NC}"
+    echo -e "${CYAN}╔════════════════════════════════════╗${NC}"
+    echo -e "${CYAN}║  Proot Debian Container Installer  ║${NC}"
+    echo -e "${CYAN}╚════════════════════════════════════╝${NC}"
     echo
     echo "  1) Install Termux dependencies"
     echo "  2) Install Debian container (GPU support)"
