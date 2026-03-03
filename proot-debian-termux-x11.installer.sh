@@ -424,6 +424,51 @@ start_virgl() {
     done
 }
 
+shutdown() {
+    echo ""
+    log "Shutting down session..."
+
+    # 1. Kill the XFCE4 session cleanly first
+    proot-distro sh debian --user root -- \
+        bash -c "pkill -x xfce4-session 2>/dev/null; pkill -x xfwm4 2>/dev/null" 2>/dev/null || true
+    sleep 1
+
+    # 2. Stop services on the Termux host
+    pkill -x virgl_test_server 2>/dev/null || true
+    pkill -x pulseaudio        2>/dev/null || true
+    sleep 1
+
+    # 3. Close the Termux-X11 app
+    termux-x11 "$DISPLAY_NUM" --terminate 2>/dev/null || \
+        am force-stop com.termux.x11 2>/dev/null || \
+        pkill -f "termux.x11" 2>/dev/null || true
+
+    # 4. Clean up sockets and lock files
+    rm -f  "$XTMP"/.X*-lock
+    rm -f  "$XTMP"/.virgl_test
+    rm -rf "$XTMP/.X11-unix"
+    mkdir -p "$XTMP/.X11-unix"
+    chmod 1777 "$XTMP/.X11-unix"
+
+    log "Session closed. Goodbye."
+    exit 0
+}
+
+launch_x11_app() {
+    # Open the Termux-X11 companion app on the Android side.
+    # am (Activity Manager) is available in Termux without root.
+    if command -v am >/dev/null 2>&1; then
+        log "Opening Termux-X11 app..."
+        am start \
+            --user 0 \
+            -n com.termux.x11/com.termux.x11.MainActivity \
+            2>/dev/null || true
+        sleep 1
+    else
+        log "Termux-X11 app: open it manually on your device."
+    fi
+}
+
 main() {
     local active_user
     active_user=$(
@@ -436,17 +481,31 @@ main() {
 
     log "Session user : $active_user"
     log "Display      : $DISPLAY_NUM"
+    log "Press Ctrl+C or close this terminal to end the session gracefully."
+
+    # Register trap — catches Ctrl+C (INT), terminal close (HUP), and kill (TERM)
+    trap shutdown INT HUP TERM
 
     cleanup
     start_pulseaudio
     start_x11
+    launch_x11_app
     start_virgl
 
     log "Launching XFCE4 in proot..."
-    exec proot-distro sh debian \
+    # Run in background so the trap above can fire when needed
+    proot-distro sh debian \
         --user "$active_user" \
         --shared-tmp \
-        -- /usr/bin/startxfce4
+        -- /usr/bin/startxfce4 &
+    local proot_pid=$!
+
+    # Wait for proot/XFCE4 to exit (naturally or via trap)
+    wait "$proot_pid" 2>/dev/null || true
+
+    # XFCE4 session ended on its own (e.g. user logged out from the desktop)
+    log "XFCE4 session ended."
+    shutdown
 }
 
 main "$@"
