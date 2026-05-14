@@ -15,6 +15,8 @@ qemu-system-x86_64 -machine q35 -m 1024 -smp cpus=2 -cpu qemu64 -drive if=pflash
 
 1. login as root (no password)
 
+ERASE_DISKS=/dev/vda setup-alpine -f answerfile
+
 2. Run:
 
 setup-interfaces
@@ -83,7 +85,15 @@ chmod +x ./run_qemu.sh
 echo "nameserver 8.8.8.8" > /etc/resolv.conf
 echo "nameserver 8.8.4.4" >> /etc/resolv.conf
 
-apk update && apk add docker
+ip link set eth0 up
+udhcpc -i eth0
+
+cat > /etc/apk/repositories << EOF
+https://dl-cdn.alpinelinux.org/alpine/v3.19/main
+https://dl-cdn.alpinelinux.org/alpine/v3.19/community
+EOF
+
+apk update && apk add docker docker-compose
 
 11. Start docker:
 
