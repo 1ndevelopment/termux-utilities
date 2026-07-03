@@ -9,7 +9,7 @@ set -euo pipefail
 # Constants
 # ------------------------------
 readonly PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
-readonly PROOT="$PREFIX/var/lib/proot-distro/installed-rootfs/debian"
+readonly PROOT="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
 readonly LAUNCHER="$PREFIX/bin/run-debian-x11"
 readonly TMPDIR="$PREFIX/tmp"
 readonly MAX_RETRIES=3
