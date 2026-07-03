@@ -159,6 +159,11 @@ set -euo pipefail
 
 export DEBIAN_FRONTEND=noninteractive
 
+# Prevent man-db from building the manual page database (hangs in proot)
+echo "man-db man-db/auto-update boolean false" | debconf-set-selections 2>/dev/null || true
+mkdir -p /var/cache/man
+touch /var/cache/man/index.db 2>/dev/null || true
+
 apt-get update -qq
 apt-get upgrade -y -qq
 apt-get autoremove -y -qq
@@ -529,14 +534,14 @@ uninstall() {
     warn "This will permanently remove the Debian container, launcher, and all GPU configs."
     confirm "Proceed with uninstall?" || { log "Uninstall cancelled."; return; }
 
+    log "Removing Debian container..."
+    proot-distro remove debian  2>/dev/null || true
+    rm -rf "$PROOT"
+
     log "Stopping running services..."
     pkill -f termux-x11        2>/dev/null || true
     pkill -f virgl_test_server  2>/dev/null || true
     pulseaudio --kill           2>/dev/null || true
-
-    log "Removing Debian container..."
-    proot-distro remove debian  2>/dev/null || true
-    rm -rf "$PROOT"
 
     log "Removing launcher..."
     rm -f "$LAUNCHER"
