@@ -170,6 +170,7 @@ apt-get autoremove -y -qq
 
 apt-get install -y --no-install-recommends \
     sudo git gcc build-essential cmake \
+    ca-certificates \
     dbus-x11 wget apt-utils \
     locales-all dialog tzdata \
     libglvnd-dev libx11-dev \
