@@ -342,10 +342,10 @@ else
     passwd "$user"
     echo "$user ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/$user"
     chmod 0440 "/etc/sudoers.d/$user"
-    echo "[INFO] User \"$user\" created."
+    echo -e "\033[0;32m[INFO]\033[0m User "$user" created."
 fi
 
-echo "$user" > /etc/active_user
+echo \"$user\" > /etc/active_user
 '
     log "Active user set to: $user"
 
