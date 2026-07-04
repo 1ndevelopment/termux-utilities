@@ -225,24 +225,28 @@ chmod 1777 /tmp/.ICE-unix
 # Install box64 (x64_86 wrapper for arm64 devices)
 if [[ ! -d "$PROOT/usr/local/bin/box64" ]]; then
     echo "[INFO] Building box64..."
-    git clone https://github.com/ptitSeb/box64 /tmp/box64
-    cd /tmp/box64 && mkdir build && cd build
-    cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
-    make -j$(nproc) && make install
-    rm -rf /tmp/box64
+    proot_run root '
+git clone https://github.com/ptitSeb/box64 /tmp/box64
+cd /tmp/box64 && mkdir build && cd build
+cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+make -j$(nproc) && make install
+rm -rf /tmp/box64
+'
     echo "[INFO] box64 installed."
 fi
 
 # Install box86 (needed for 32-bit wine components)
 if [[ ! -d "$PROOT/usr/local/bin/box86" ]]; then
     echo "[INFO] Building box86..."
-    dpkg --add-architecture armhf
-    apt-get update && apt-get install crossbuild-essential-armhf -y
-    git clone https://github.com/ptitSeb/box86 /tmp/box86
-    cd /tmp/box86 && mkdir build && cd build
-    cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
-    make -j$(nproc) && make install
-    rm -rf /tmp/box86
+    proot_run root '
+dpkg --add-architecture armhf
+apt-get update && apt-get install crossbuild-essential-armhf -y
+git clone https://github.com/ptitSeb/box86 /tmp/box86
+cd /tmp/box86 && mkdir build && cd build
+cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+make -j$(nproc) && make install
+rm -rf /tmp/box86
+'
     echo "[INFO] box86 installed."
 fi
 
