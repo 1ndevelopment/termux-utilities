@@ -541,13 +541,13 @@ uninstall() {
     proot-distro remove debian  2>/dev/null || true
     rm -rf "$PROOT"
 
+    log "Removing launcher..."
+    rm -f "$LAUNCHER"
+
     log "Stopping running services..."
     pkill -f termux-x11        2>/dev/null || true
     pkill -f virgl_test_server  2>/dev/null || true
     pulseaudio --kill           2>/dev/null || true
-
-    log "Removing launcher..."
-    rm -f "$LAUNCHER"
 
     log "Uninstall complete."
 }
