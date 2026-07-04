@@ -331,25 +331,24 @@ add_user() {
     check_cmd proot-distro
     debian_installed || error "Debian is not installed. Run step 2 first."
 
-    proot_run root '
-read -rp "Enter username: " user
-if [[ -z "$user" ]]; then
-    echo "[ERROR] Username cannot be empty." >&2
-    exit 1
-fi
+    read -rp "Enter username: " user
+    if [[ -z "$user" ]]; then
+        error "Username cannot be empty."
+    fi
 
-if id "$user" >/dev/null 2>&1; then
-    echo "[WARN] User \"$user\" already exists. Setting as active user."
+    proot_run root "
+if id \"$user\" >/dev/null 2>&1; then
+    echo \"[WARN] User \\\"$user\\\" already exists. Setting as active user.\"
 else
-    useradd -m -s /bin/bash -G sudo,audio,video "$user"
-    passwd "$user"
-    echo "$user ALL=(ALL) NOPASSWD:ALL" > "/etc/sudoers.d/$user"
-    chmod 0440 "/etc/sudoers.d/$user"
-    echo -e "\033[0;32m[INFO]\033[0m User "$user" created."
+    useradd -m -s /bin/bash -G sudo,audio,video \"$user\"
+    passwd \"$user\"
+    echo \"$user ALL=(ALL) NOPASSWD:ALL\" > \"/etc/sudoers.d/$user\"
+    chmod 0440 \"/etc/sudoers.d/$user\"
+    echo -e \"\033[0;32m[INFO]\033[0m User \\\"$user\\\" created.\"
 fi
 
 echo \"$user\" > /etc/active_user
-'
+"
     log "Active user set to: $user"
 
     log "User configuration complete."
