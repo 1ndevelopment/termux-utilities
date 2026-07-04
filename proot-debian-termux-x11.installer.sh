@@ -320,6 +320,7 @@ extra_goodies() {
             esac
         done
     }
+    goodies_menu
 
 }
 
@@ -690,5 +691,4 @@ main_menu() {
         esac
     done
 }
-
 main_menu
