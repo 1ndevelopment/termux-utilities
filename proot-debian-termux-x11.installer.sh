@@ -12,9 +12,6 @@ readonly PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 readonly PROOT="$PREFIX/var/lib/proot-distro/containers/debian/rootfs"
 readonly LAUNCHER="$PREFIX/bin/run-debian-x11"
 readonly TMPDIR="$PREFIX/tmp"
-readonly MAX_RETRIES=3
-readonly VULKAN_ICD="$PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json"
-readonly ACTIVE_USER_FILE="/etc/active_user"
 
 # ------------------------------
 # Colors
@@ -207,11 +204,11 @@ chmod 1777 /tmp/.ICE-unix
 # Install gl4es GPU compatibility layer
 if [[ ! -d "$PROOT/lib/gl4es" ]]; then
     log "Building gl4es..."
-    proot_run root '
+    proot_run root "
 rm -rf /tmp/gl4es-port 2>/dev/null
 git clone --depth=1 https://github.com/RandomCoderOrg/gl4es-port /tmp/gl4es-port
 cmake -S /tmp/gl4es-port -B /tmp/gl4es-port/build
-cmake --build /tmp/gl4es-port/build --parallel "$(nproc)"
+cmake --build /tmp/gl4es-port/build --parallel $(nproc)
 cmake --install /tmp/gl4es-port/build
 # /etc/environment is a static key=value file — no shell expansion allowed.
 # Prepend gl4es; the shell profile below handles the dynamic append at login.
@@ -221,7 +218,7 @@ echo 'LIBGL_USEVGEM=1' >> /etc/environment
 echo 'export LD_LIBRARY_PATH="/lib/gl4es${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"' >> /etc/bash.bashrc
 echo 'export LD_LIBRARY_PATH="/lib/gl4es${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"' >> /etc/profile.d/gl4es.sh
 rm -rf /tmp/gl4es-port
-'
+"
     log "Gl4es installed."
 fi
     log "Debian container installed successfully."
@@ -232,63 +229,98 @@ fi
 # ==============================================
 
 extra_goodies() {
-    # Install box64 (x64_86 wrapper for arm64 devices)
-    if [[ ! -d "$PROOT/usr/local/bin/box64" ]]; then
-        log "Building Box64..."
-        proot_run root '
-git clone https://github.com/ptitSeb/box64 /tmp/box64
-cd /tmp/box64 && mkdir build && cd build
-cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
-make -j$(nproc) && make install
-rm -rf /tmp/box64
-'
-        log "Box64 installed."
-    fi
 
-    # Install box86 (needed for 32-bit wine components)
-    if [[ ! -d "$PROOT/usr/local/bin/box86" ]]; then
-        log "Building Box86..."
-        proot_run root '
-dpkg --add-architecture armhf
-apt-get update && apt-get install crossbuild-essential-armhf -y
-git clone https://github.com/ptitSeb/box86 /tmp/box86
-cd /tmp/box86 && mkdir build && cd build
-cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
-make -j$(nproc) && make install
-rm -rf /tmp/box86
-'
-        log "Box86 installed."
-    fi
+    install_wine() {
+        # Install wine
+        if [[ ! -d "$PROOT/usr/local/bin/wine-bin" ]]; then
+            log "Installing wine..."
+            WINE_URL=$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest | \
+                jq -r '[.assets[] | select(.name | test("^wine-[0-9.]+-x86\\.tar\\.xz$"))] | .[0].browser_download_url')
+            proot_run root "
+            curl -fSL --progress-bar -o /tmp/wine-x86.tar.xz "\$WINE_URL";
+            mkdir -p /usr/local/bin/wine-bin
+            tar -xJf /tmp/wine-x86.tar.xz -C /usr/local/bin/wine-bin --strip-components=1
+            ln -s /usr/local/bin/wine-bin/bin/wine /usr/local/bin/wine && ln -s /usr/local/bin/wine-bin/bin/winecfg /usr/local/bin/winecfg
+            rm -rf /tmp/wine-x86.tar.xz
+            "
+            log "Wine installed."
+        fi
+    }
 
-    # Install wine
-    if [[ ! -d "$PROOT/usr/local/bin/wine-bin" ]]; then
-        log "Installing wine..."
-        WINE_URL=$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest | \
-            jq -r '[.assets[] | select(.name | test("^wine-[0-9.]+-x86\\.tar\\.xz$"))] | .[0].browser_download_url')
-        proot_run root '
-curl -fSL --progress-bar -o /tmp/wine-x86.tar.xz "\$WINE_URL";
-mkdir -p /usr/local/bin/wine-bin
-tar -xJf /tmp/wine-x86.tar.xz -C /usr/local/bin/wine-bin --strip-components=1
-ln -s /usr/local/bin/wine-bin/bin/wine /usr/local/bin/wine && ln -s /usr/local/bin/wine-bin/bin/winecfg /usr/local/bin/winecfg
-rm -rf /tmp/wine-x86.tar.xz
-'
-        log "Wine installed."
-    fi
+    install_box() {
+        # Install box64 (x64_86 wrapper for arm64 devices)
+        if [[ ! -d "$PROOT/usr/local/bin/box64" ]]; then
+            log "Building Box64..."
+            proot_run root "
+            git clone https://github.com/ptitSeb/box64 /tmp/box64
+            cd /tmp/box64 && mkdir build && cd build
+            cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+            make -j$(nproc) && make install
+            rm -rf /tmp/box64
+            "
+            log "Box64 installed."
+        fi
+        # Install box86 (needed for 32-bit wine components)
+        if [[ ! -d "$PROOT/usr/local/bin/box86" ]]; then
+            log "Building Box86..."
+            proot_run root "
+            dpkg --add-architecture armhf
+            apt-get update && apt-get install crossbuild-essential-armhf -y
+            git clone https://github.com/ptitSeb/box86 /tmp/box86
+            cd /tmp/box86 && mkdir build && cd build
+            cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+            make -j$(nproc) && make install
+            rm -rf /tmp/box86
+            "
+            log "Box86 installed."
+        fi
+    }
 
-    # Install floorp (web browser)
-    if [[ ! -d "$PROOT/usr/local/bin/floorp-bin" ]]; then
-        log "Installing floorp browser..."
-        FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | \
-            jq -r '[.assets[] | select(.name | contains("aarch64") and contains("linux") and endswith(".tar.xz"))] | .[0].browser_download_url')
-        proot_run root '
-curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz "\$FLOORP_URL"
-mkdir -p /usr/local/bin/floorp-bin
-tar -xJf /tmp/floorp-linux-aarch64.tar.xz -C /usr/local/bin/floorp-bin --strip-components=1
-ln -s /usr/local/bin/floorp-bin/floorp /usr/local/bin/floorp
-rm -rf /tmp/floorp-linux-aarch64.tar.xz
-'
-        log "Floorp browser installed."
-    fi
+    install_floorp() {
+        # Install floorp (web browser)
+        if [[ ! -d "$PROOT/usr/local/bin/floorp-bin" ]]; then
+            log "Installing floorp browser..."
+            FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | \
+                jq -r '[.assets[] | select(.name | contains("aarch64") and contains("linux") and endswith(".tar.xz"))] | .[0].browser_download_url')
+            proot_run root "
+            curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz "\$FLOORP_URL"
+            mkdir -p /usr/local/bin/floorp-bin
+            tar -xJf /tmp/floorp-linux-aarch64.tar.xz -C /usr/local/bin/floorp-bin --strip-components=1
+            ln -s /usr/local/bin/floorp-bin/floorp /usr/local/bin/floorp
+            rm -rf /tmp/floorp-linux-aarch64.tar.xz
+            "
+            log "Floorp browser installed."
+        fi
+    }
+
+    print_goodies_menu() {
+        echo
+        echo -e "${CYAN}╔══════════════════════╗${NC}"
+        echo -e "${CYAN}║  Extra Goodies Menu  ║${NC}"
+        echo -e "${CYAN}╚══════════════════════╝${NC}"
+        echo
+        echo "  1) Wine"
+        echo "  2) Box64/86"
+        echo "  3) Floorp Browser"
+        echo
+        echo "  b) Back"
+        echo
+    }
+
+    goodies_menu() {
+        while true; do
+            print_goodies_menu
+            read -rp ">> " opt
+            case "$opt" in
+                1) install_wine   ;;
+                2) install_box    ;;
+                3) install_floorp ;;
+                b|B) clear && main_menu ;;
+                *) warn "Invalid option: '$opt'" ;;
+            esac
+        done
+    }
+
 }
 
 # ==============================================
@@ -316,8 +348,9 @@ else
 fi
 
 echo "$user" > /etc/active_user
-echo "[INFO] Active user set to: $user"
 '
+    log "Active user set to: $user"
+
     log "User configuration complete."
 }
 
