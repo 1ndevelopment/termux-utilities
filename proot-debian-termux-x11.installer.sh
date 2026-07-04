@@ -177,7 +177,7 @@ apt-get install -y --no-install-recommends \
     zenity mesa-utils \
     network-manager \
     fish lsd aria2 imagemagick \
-    terminator \
+    terminator jq \
     xfce4 xfce4-terminal \
     gnome-themes-extra \
     xarchiver zip p7zip \
@@ -226,6 +226,15 @@ if [[ ! -d "/usr/local/bin/box64" ]]; then
     make install
     rm -rf /tmp/box64
     echo "[INFO] box64 installed."
+fi
+
+# Install floorp (web browser)
+if [[ ! -d "/usr/local/bin/floorp-bin" ]]; then
+    FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | jq -r '.assets[] | select(.name=="floorp-linux-aarch64.tar.xz") | .browser_download_url')
+    curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz "$FLOORP_URL"
+    mkdir -p /usr/local/bin/floorp-bin
+    tar -xJf /tmp/floorp-linux-aarch64.tar.xz -C /usr/local/bin/floorp-bin --strip-components=1
+    ln -s /usr/local/bin/floorp-bin/floorp /usr/local/bin/floorp
 fi
 
 # Disable XFWM compositor (prevents GL crashes on Adreno)
