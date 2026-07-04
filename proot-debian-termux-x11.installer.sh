@@ -224,24 +224,31 @@ rm -rf /tmp/gl4es-port
 '
     log "Gl4es installed."
 fi
+    log "Debian container installed successfully."
+}
 
-# Install box64 (x64_86 wrapper for arm64 devices)
-if [[ ! -d "$PROOT/usr/local/bin/box64" ]]; then
-    log "Building Box64..."
-    proot_run root '
+# ==============================================
+# 3. INSTALL EXTRA GOODIES
+# ==============================================
+
+extra_goodies() {
+    # Install box64 (x64_86 wrapper for arm64 devices)
+    if [[ ! -d "$PROOT/usr/local/bin/box64" ]]; then
+        log "Building Box64..."
+        proot_run root '
 git clone https://github.com/ptitSeb/box64 /tmp/box64
 cd /tmp/box64 && mkdir build && cd build
 cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
 make -j$(nproc) && make install
 rm -rf /tmp/box64
 '
-    log "Box64 installed."
-fi
+        log "Box64 installed."
+    fi
 
-# Install box86 (needed for 32-bit wine components)
-if [[ ! -d "$PROOT/usr/local/bin/box86" ]]; then
-    log "Building Box86..."
-    proot_run root '
+    # Install box86 (needed for 32-bit wine components)
+    if [[ ! -d "$PROOT/usr/local/bin/box86" ]]; then
+        log "Building Box86..."
+        proot_run root '
 dpkg --add-architecture armhf
 apt-get update && apt-get install crossbuild-essential-armhf -y
 git clone https://github.com/ptitSeb/box86 /tmp/box86
@@ -250,44 +257,42 @@ cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
 make -j$(nproc) && make install
 rm -rf /tmp/box86
 '
-    log "Box86 installed."
-fi
+        log "Box86 installed."
+    fi
 
-# Install wine
-if [[ ! -d "$PROOT/usr/local/bin/wine-bin" ]]; then
-    log "Installing wine..."
-    WINE_URL=$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest | \
-        jq -r '[.assets[] | select(.name | test("^wine-[0-9.]+-x86\\.tar\\.xz$"))] | .[0].browser_download_url')
-    proot_run root '
+    # Install wine
+    if [[ ! -d "$PROOT/usr/local/bin/wine-bin" ]]; then
+        log "Installing wine..."
+        WINE_URL=$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest | \
+            jq -r '[.assets[] | select(.name | test("^wine-[0-9.]+-x86\\.tar\\.xz$"))] | .[0].browser_download_url')
+        proot_run root '
 curl -fSL --progress-bar -o /tmp/wine-x86.tar.xz "\$WINE_URL";
 mkdir -p /usr/local/bin/wine-bin
 tar -xJf /tmp/wine-x86.tar.xz -C /usr/local/bin/wine-bin --strip-components=1
 ln -s /usr/local/bin/wine-bin/bin/wine /usr/local/bin/wine && ln -s /usr/local/bin/wine-bin/bin/winecfg /usr/local/bin/winecfg
 rm -rf /tmp/wine-x86.tar.xz
 '
-    log "Wine installed."
-fi
+        log "Wine installed."
+    fi
 
-# Install floorp (web browser)
-if [[ ! -d "$PROOT/usr/local/bin/floorp-bin" ]]; then
-    log "Installing floorp browser..."
-    FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | \
-        jq -r '[.assets[] | select(.name | contains("aarch64") and contains("linux") and endswith(".tar.xz"))] | .[0].browser_download_url')
-    proot_run root '
+    # Install floorp (web browser)
+    if [[ ! -d "$PROOT/usr/local/bin/floorp-bin" ]]; then
+        log "Installing floorp browser..."
+        FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | \
+            jq -r '[.assets[] | select(.name | contains("aarch64") and contains("linux") and endswith(".tar.xz"))] | .[0].browser_download_url')
+        proot_run root '
 curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz "\$FLOORP_URL"
 mkdir -p /usr/local/bin/floorp-bin
 tar -xJf /tmp/floorp-linux-aarch64.tar.xz -C /usr/local/bin/floorp-bin --strip-components=1
 ln -s /usr/local/bin/floorp-bin/floorp /usr/local/bin/floorp
 rm -rf /tmp/floorp-linux-aarch64.tar.xz
 '
-    log "Floorp browser installed."
-fi
-
-    log "Debian container installed successfully."
+        log "Floorp browser installed."
+    fi
 }
 
 # ==============================================
-# 3. ADD / CONFIGURE USER
+# 4. ADD / CONFIGURE USER
 # ==============================================
 add_user() {
     check_cmd proot-distro
@@ -317,11 +322,11 @@ echo "[INFO] Active user set to: $user"
 }
 
 # ==============================================
-# 4. CREATE LAUNCHER SCRIPTS
+# 5. CREATE LAUNCHER SCRIPTS
 # ==============================================
 
 # ==============================================
-# 4a. Create startxfce4 script for proot shell
+# 5a. Create startxfce4 script for proot shell
 # ==============================================
 create_launcher() {
 
@@ -388,7 +393,7 @@ EOF
     chmod +x "$PROOT/usr/bin/startxfce4"
 
 # ==============================================
-# 4b. Create run-debian-x11 termux shell script
+# 5b. Create run-debian-x11 termux shell script
 # ==============================================
     cat > "$PREFIX/bin/run-debian-x11" << 'EOF'
 #!/data/data/com.termux/files/usr/bin/bash
@@ -585,7 +590,7 @@ EOF
 }
 
 # ==============================================
-# 5. RUN DEBIAN DESKTOP
+# 6. RUN DEBIAN DESKTOP
 # ==============================================
 run_debian() {
     [[ -x "$LAUNCHER" ]] || error "Launcher not found. Run step 4 first."
@@ -593,7 +598,7 @@ run_debian() {
 }
 
 # ==============================================
-# 6. UNINSTALL
+# 7. UNINSTALL
 # ==============================================
 uninstall() {
     warn "This will permanently remove the Debian container, launcher, and all GPU configs."
@@ -625,10 +630,11 @@ print_menu() {
     echo
     echo "  1) Install Termux dependencies"
     echo "  2) Install Debian container (GPU support)"
-    echo "  3) Add / configure user"
-    echo "  4) Create launcher scripts"
-    echo "  5) Run XFCE4 desktop"
-    echo "  6) Uninstall Debian"
+    echo "  3) Install extra goodies"
+    echo "  4) Add / configure user"
+    echo "  5) Create launcher scripts"
+    echo "  6) Run XFCE4 desktop"
+    echo "  7) Uninstall Debian"
     echo
     echo "  q) Quit"
     echo
@@ -641,10 +647,11 @@ main_menu() {
         case "$opt" in
             1) install_deps    ;;
             2) install_debian  ;;
-            3) add_user        ;;
-            4) create_launcher ;;
-            5) run_debian      ;;
-            6) uninstall       ;;
+            3) extra_goodies   ;;
+            4) add_user        ;;
+            5) create_launcher ;;
+            6) run_debian      ;;
+            7) uninstall       ;;
             q|Q) log "Bye!"; exit 0 ;;
             *) warn "Invalid option: '$opt'" ;;
         esac
