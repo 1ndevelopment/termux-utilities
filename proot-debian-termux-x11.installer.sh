@@ -301,7 +301,9 @@ create_launcher() {
 readonly TERMUX_PREFIX="/data/data/com.termux/files/usr"
 readonly TERMUX_TMP="$TERMUX_PREFIX/tmp"
 readonly VULKAN_ICD="$TERMUX_PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json"
-readonly DISPLAY_NUM=":1"
+# NOTE: DISPLAY is set by the caller (run-debian-x11), not hardcoded here.
+# Hardcoding it in two places let them silently drift out of sync before.
+: "${DISPLAY:=:0}"
 
 log()  { echo "[XFCE4] $*"; }
 warn() { echo "[XFCE4][WARN] $*"; }
@@ -337,7 +339,7 @@ else
     export GALLIUM_DRIVER=swrast
 fi
 
-export DISPLAY="$DISPLAY_NUM"
+export DISPLAY
 export XDG_RUNTIME_DIR="$TERMUX_TMP"
 export PULSE_SERVER=127.0.0.1
 export MESA_NO_ERROR=1
@@ -365,11 +367,12 @@ set -euo pipefail
 readonly PREFIX="/data/data/com.termux/files/usr"
 readonly XTMP="$PREFIX/tmp"
 readonly ACTIVE_USER_FILE="/etc/active_user"
-readonly DISPLAY_NUM=":1"
+readonly DISPLAY_NUM=":0"
 readonly X11_APK_PKG="com.termux.x11"
 readonly X11_APK_URL="https://github.com/termux/termux-x11/releases"
 readonly X11_START_TIMEOUT=10   # seconds to wait for the X server socket
 readonly APP_START_TIMEOUT=6    # seconds to wait for the app process to appear
+readonly XFCE_START_TIMEOUT=12  # seconds to wait for xfce4-session to come up
 
 GRN='\033[0;32m'; YLW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
 log()   { echo -e "${GRN}[INFO]${NC}  $*"; }
@@ -499,7 +502,7 @@ wait_for_x_server() {
             error "termux-x11 server process died immediately. Log:
 $(tail -n 15 "$XTMP/termux-x11.log" 2>/dev/null)"
         fi
-        if [[ -e "$XTMP/.X11-unix/X1" ]]; then
+        if [[ -e "$XTMP/.X11-unix/X${DISPLAY_NUM#:}" ]]; then
             log "X server socket is up."
             return 0
         fi
@@ -513,6 +516,9 @@ $(tail -n 15 "$XTMP/termux-x11.log" 2>/dev/null)"
 shutdown() {
     echo ""
     log "Shutting down session..."
+
+    # Kill the tracked XFCE4 job if we started one
+    [[ -n "${XFCE_PID:-}" ]] && kill "$XFCE_PID" 2>/dev/null || true
 
     # Kill XFCE4 inside proot
     proot-distro sh debian --user root -- \
@@ -574,6 +580,41 @@ $am_output"
     warn "  - Try opening it manually from your app drawer once, then re-run."
 }
 
+# NEW: launch XFCE4 as its own tracked background job instead of relying on
+# termux-x11's `-xstartup` flag. That flag is unreliable across builds — it
+# can silently no-op — and gives no way to see why the session failed. This
+# way we get a real PID to watch and a log file to inspect.
+start_xfce4_session() {
+    local user="$1"
+    log "Starting XFCE4 session for user: $user"
+
+    nohup proot-distro sh debian --user "$user" --shared-tmp -- \
+        env DISPLAY="$DISPLAY_NUM" /usr/bin/startxfce4 \
+        > "$XTMP/xfce4.log" 2>&1 & disown $!
+    XFCE_PID=$!
+
+    local waited=0
+    while (( waited < XFCE_START_TIMEOUT )); do
+        if ! kill -0 "$XFCE_PID" 2>/dev/null; then
+            warn "XFCE4 session process exited early (after ${waited}s). Log:"
+            tail -n 25 "$XTMP/xfce4.log" 2>/dev/null | while IFS= read -r line; do
+                warn "xfce4: $line"
+            done
+            return 1
+        fi
+        if pgrep -f xfce4-session >/dev/null 2>&1; then
+            log "XFCE4 session is running (pid $XFCE_PID)."
+            return 0
+        fi
+        sleep 1
+        (( waited++ ))
+    done
+
+    warn "XFCE4 did not confirm startup after ${XFCE_START_TIMEOUT}s."
+    warn "It may still be starting slowly, or check: $XTMP/xfce4.log"
+    return 1
+}
+
 main() {
     check_x11_apk
 
@@ -595,10 +636,7 @@ main() {
     start_pulseaudio
     start_virgl
 
-    local xstartup_cmd
-    xstartup_cmd="proot-distro sh debian --user $active_user --shared-tmp -- env DISPLAY=$DISPLAY_NUM /usr/bin/startxfce4"
-
-    log "Starting Termux-X11 with xstartup..."
+    log "Starting Termux-X11 server..."
     echo ""
     log "┌─────────────────────────────────────────────────────────────┐"
     log "│ Open the Termux:X11 app on your device to see the desktop. │"
@@ -606,14 +644,25 @@ main() {
     log "└─────────────────────────────────────────────────────────────┘"
     echo ""
 
-    nohup termux-x11 "$DISPLAY_NUM" -ac -xstartup "$xstartup_cmd" \
+    # NOTE: no `-xstartup` here anymore. That flag is unreliable across
+    # termux-x11 builds (can silently no-op) and swallows any error from the
+    # desktop session. XFCE4 is launched explicitly below instead, as its
+    # own job with its own log, so failures are actually visible.
+    nohup termux-x11 "$DISPLAY_NUM" -ac \
         > "$XTMP/termux-x11.log" 2>&1 & disown $!
     local x11_pid=$!
 
-    # NEW: actually confirm the server is up instead of a blind sleep 2.
+    # Confirm the X server is actually up before doing anything else.
     wait_for_x_server "$x11_pid"
 
     launch_x11_app
+
+    # Launch the actual desktop session and confirm it stays up.
+    if ! start_xfce4_session "$active_user"; then
+        warn "XFCE4 may not be visible. Re-check $XTMP/xfce4.log for the real error"
+        warn "(common causes: dbus session bus failing to start, xfwm4/compositor"
+        warn "crashing on GPU driver issues, or a broken user profile)."
+    fi
 
     wait "$x11_pid" 2>/dev/null || true
 
