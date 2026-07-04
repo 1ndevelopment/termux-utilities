@@ -180,6 +180,7 @@ apt-get install -y --no-install-recommends \
     terminator \
     xfce4 xfce4-terminal \
     gnome-themes-extra \
+    xarchiver zip p7zip \
     thunar-archive-plugin \
     libasound2 libasound2-plugins \
     adwaita-qt adduser \
