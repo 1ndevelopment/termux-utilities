@@ -213,30 +213,6 @@ if [[ ! -d "/lib/gl4es" ]]; then
     echo "[INFO] gl4es installed."
 fi
 
-# Install wine
-apt-get install -y wine libwine 
-
-# Install box64 (x64_86 wrapper for arm64 devices)
-if [[ ! -d "/usr/local/bin/box64" ]]; then
-    echo "[INFO] Building box64..."
-    git clone https://github.com/ptitSeb/box64 /tmp/box64
-    cd /tmp/box64 && mkdir build && cd build
-    cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
-    make -j$(nproc)
-    make install
-    rm -rf /tmp/box64
-    echo "[INFO] box64 installed."
-fi
-
-# Install floorp (web browser)
-if [[ ! -d "/usr/local/bin/floorp-bin" ]]; then
-    FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | jq -r '.assets[] | select(.name=="floorp-linux-aarch64.tar.xz") | .browser_download_url')
-    curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz "$FLOORP_URL"
-    mkdir -p /usr/local/bin/floorp-bin
-    tar -xJf /tmp/floorp-linux-aarch64.tar.xz -C /usr/local/bin/floorp-bin --strip-components=1
-    ln -s /usr/local/bin/floorp-bin/floorp /usr/local/bin/floorp
-fi
-
 # Disable XFWM compositor (prevents GL crashes on Adreno)
 xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false 2>/dev/null || true
 
@@ -245,6 +221,59 @@ mkdir -p /tmp/.ICE-unix
 chown root:root /tmp/.ICE-unix
 chmod 1777 /tmp/.ICE-unix
 '
+
+# Install box64 (x64_86 wrapper for arm64 devices)
+if [[ ! -d "$PROOT/usr/local/bin/box64" ]]; then
+    echo "[INFO] Building box64..."
+    git clone https://github.com/ptitSeb/box64 /tmp/box64
+    cd /tmp/box64 && mkdir build && cd build
+    cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    make -j$(nproc) && make install
+    rm -rf /tmp/box64
+    echo "[INFO] box64 installed."
+fi
+
+# Install box86 (needed for 32-bit wine components)
+if [[ ! -d "$PROOT/usr/local/bin/box86" ]]; then
+    echo "[INFO] Building box86..."
+    dpkg --add-architecture armhf
+    apt-get update && apt-get install crossbuild-essential-armhf -y
+    git clone https://github.com/ptitSeb/box86 /tmp/box86
+    cd /tmp/box86 && mkdir build && cd build
+    cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    make -j$(nproc) && make install
+    rm -rf /tmp/box86
+    echo "[INFO] box86 installed."
+fi
+
+
+# Install wine
+if [[ ! -d "$PROOT/usr/local/bin/wine-bin" ]]; then
+    echo "[INFO] Installing wine..."
+    WINE_URL=$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest | \
+        jq -r '[.assets[] | select(.name | test("^wine-[0-9.]+-x86\\.tar\\.xz$"))] | .[0].browser_download_url')
+    proot_run root '
+curl -fSL --progress-bar -o /tmp/wine-x86.tar.xz "$WINE_URL";
+mkdir -p /usr/local/bin/wine-bin
+tar -xJf /tmp/wine-x86.tar.xz -C /usr/local/bin/wine-bin --strip-components=1
+ln -s /usr/local/bin/wine-bin/bin/wine /usr/local/bin/wine && ln -s /usr/local/bin/wine-bin/bin/winecfg /usr/local/bin/winecfg
+'
+    echo "[INFO] wine installed."
+fi
+
+# Install floorp (web browser)
+if [[ ! -d "$PROOT/usr/local/bin/floorp-bin" ]]; then
+    echo "[INFO] Installing floorp web browser..."
+    FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | \
+        jq -r '[.assets[] | select(.name | contains("aarch64") and contains("linux") and endswith(".tar.xz"))] | .[0].browser_download_url')
+    proot_run root '
+curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz "$FLOORP_URL"
+mkdir -p /usr/local/bin/floorp-bin
+tar -xJf /tmp/floorp-linux-aarch64.tar.xz -C /usr/local/bin/floorp-bin --strip-components=1
+ln -s /usr/local/bin/floorp-bin/floorp /usr/local/bin/floorp
+'
+    echo "[INFO] Floorp web browser installed."
+fi
 
     log "Debian container installed successfully."
 }
