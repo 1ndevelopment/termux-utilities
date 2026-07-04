@@ -527,7 +527,11 @@ EOF
 # ==============================================
 run_debian() {
     [[ -x "$LAUNCHER" ]] || error "Launcher not found. Run step 4 first."
-    exec "$LAUNCHER"
+    log "Launching desktop session in background..."
+    nohup "$LAUNCHER" > "$TMPDIR/x11-launcher.log" 2>&1 &
+    disown $!
+    log "Desktop launching — check Termux:X11 app."
+    log "To stop the session later, re-run and choose option 5 again (cleanup runs first)."
 }
 
 # ==============================================
