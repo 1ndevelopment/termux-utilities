@@ -399,16 +399,18 @@ start_virgl() {
     if [[ -n "$icd" ]]; then
         log "Adreno Vulkan ICD: $icd"
         # Launch VirGL with Turnip/kgsl backend — no /dev/dri needed
+        # TU_DEBUG=noconform removed — not valid on Mesa >= 26 (Adreno 840)
+        # --use-egl-surfaceless removed — requires host EGL, not in Termux
         nohup env \
             VK_ICD_FILENAMES="$icd" \
             MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 \
-            TU_DEBUG=noconform \
-            virgl_test_server --use-egl-surfaceless --use-gles \
+            "$PREFIX/bin/virgl_test_server" \
+            --use-gles \
             > "$XTMP/virgl.log" 2>&1 & disown $!
     else
         warn "No Adreno Vulkan ICD found — starting VirGL without explicit ICD."
         warn "GPU acceleration may fall back to software. Install mesa-vulkan-icd-freedreno."
-        nohup virgl_test_server --use-egl-surfaceless --use-gles \
+        nohup "$PREFIX/bin/virgl_test_server" --use-gles \
             > "$XTMP/virgl.log" 2>&1 & disown $!
     fi
 
