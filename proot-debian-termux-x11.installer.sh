@@ -307,20 +307,17 @@ extra_goodies() {
         echo
     }
 
-    goodies_menu() {
-        while true; do
-            print_goodies_menu
-            read -rp ">> " opt
-            case "$opt" in
-                1) install_wine   ;;
-                2) install_box    ;;
-                3) install_floorp ;;
-                b|B) clear && main_menu ;;
-                *) warn "Invalid option: '$opt'" ;;
-            esac
-        done
-    }
-    goodies_menu
+    while true; do
+        print_goodies_menu
+        read -rp ">> " opt
+        case "$opt" in
+            1) install_wine   ;;
+            2) install_box    ;;
+            3) install_floorp ;;
+            b|B) clear && main_menu ;;
+            *) warn "Invalid option: '$opt'" ;;
+        esac
+    done
 
 }
 
