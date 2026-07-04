@@ -179,6 +179,7 @@ apt-get install -y --no-install-recommends \
     fish lsd aria2 imagemagick \
     terminator \
     xfce4 xfce4-terminal \
+    gnome-themes-extra \
     thunar-archive-plugin \
     libasound2 libasound2-plugins \
     adwaita-qt adduser \
