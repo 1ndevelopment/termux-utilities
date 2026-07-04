@@ -344,13 +344,20 @@ error() { echo -e "${RED}[ERR ]${NC}  $*" >&2; exit 1; }
 
 cleanup() {
     log "Cleaning up stale X11 / VirGL / PulseAudio state..."
-    pkill -x termux-x11        2>/dev/null || true
+
+    # Terminate any running X11 server first
+    pkill -x termux-x11 2>/dev/null || true
+    pkill -f "com.termux.x11" 2>/dev/null || true
+
     pkill -x virgl_test_server_android 2>/dev/null || true
     pkill -x pulseaudio        2>/dev/null || true
     sleep 1
 
+    # Clean X11 sockets and locks
     rm -f  "$XTMP"/.X*-lock
     rm -rf "$XTMP/.X11-unix"
+    rm -f  "$XTMP"/.virgl_test
+    rm -f  "$XTMP"/.x11-shutdown.guard
     mkdir -p "$XTMP/.X11-unix"
     chmod 1777 "$XTMP/.X11-unix"
     chmod 700  "$XTMP"
@@ -377,17 +384,9 @@ start_pulseaudio() {
     fi
 }
 
-start_x11() {
-    log "Starting Termux-X11 on display $DISPLAY_NUM ..."
-    nohup termux-x11 "$DISPLAY_NUM" -ac > "$XTMP/termux-x11.log" 2>&1 & disown $!
-    log "Termux-X11 launched (log: $XTMP/termux-x11.log)"
-    sleep 2
-}
-
 start_virgl() {
     log "Starting VirGL render server..."
 
-    # Search both common ICD locations (package version dependent)
     local icd=""
     for candidate in \
         "$PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json" \
@@ -398,9 +397,6 @@ start_virgl() {
 
     if [[ -n "$icd" ]]; then
         log "Adreno Vulkan ICD: $icd"
-        # Launch VirGL with Turnip/kgsl backend — no /dev/dri needed
-        # TU_DEBUG=noconform removed — not valid on Mesa >= 26 (Adreno 840)
-        # --use-egl-surfaceless removed — requires host EGL, not in Termux
         nohup env \
             VK_ICD_FILENAMES="$icd" \
             MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 \
@@ -414,7 +410,6 @@ start_virgl() {
             > "$XTMP/virgl.log" 2>&1 & disown $!
     fi
 
-    # Wait and verify socket was created
     local retries=0
     while [[ $retries -lt 5 ]]; do
         sleep 1
@@ -436,22 +431,21 @@ shutdown() {
     echo ""
     log "Shutting down session..."
 
-    # 1. Kill the XFCE4 session cleanly first
+    # Kill XFCE4 inside proot
     proot-distro sh debian --user root -- \
         bash -c "pkill -x xfce4-session 2>/dev/null; pkill -x xfwm4 2>/dev/null" 2>/dev/null || true
     sleep 1
 
-    # 2. Stop services on the Termux host
+    # Stop host services
     pkill -x virgl_test_server_android 2>/dev/null || true
     pkill -x pulseaudio        2>/dev/null || true
     sleep 1
 
-    # 3. Close the Termux-X11 app
-    termux-x11 "$DISPLAY_NUM" --terminate 2>/dev/null || \
-        am force-stop com.termux.x11 2>/dev/null || \
-        pkill -f "termux.x11" 2>/dev/null || true
+    # Close the Termux-X11 app
+    am force-stop com.termux.x11 2>/dev/null || true
+    pkill -f "termux.x11" 2>/dev/null || true
 
-    # 4. Clean up sockets and lock files
+    # Clean up sockets
     rm -f  "$XTMP"/.X*-lock
     rm -f  "$XTMP"/.virgl_test
     rm -rf "$XTMP/.X11-unix"
@@ -463,8 +457,6 @@ shutdown() {
 }
 
 launch_x11_app() {
-    # Open the Termux-X11 companion app on the Android side.
-    # am (Activity Manager) is available in Termux without root.
     if command -v am >/dev/null 2>&1; then
         log "Opening Termux-X11 app..."
         am start \
@@ -489,29 +481,32 @@ main() {
 
     log "Session user : $active_user"
     log "Display      : $DISPLAY_NUM"
-    log "Press Ctrl+C or close this terminal to end the session gracefully."
 
-    # Register trap — catches Ctrl+C (INT), terminal close (HUP), and kill (TERM)
     trap shutdown INT HUP TERM
 
     cleanup
     start_pulseaudio
-    start_x11
-    launch_x11_app
     start_virgl
 
-    log "Launching XFCE4 in proot..."
-    # Run in background so the trap above can fire when needed
-    proot-distro sh debian \
-        --user "$active_user" \
-        --shared-tmp \
-        -- /usr/bin/startxfce4 &
-    local proot_pid=$!
+    local xstartup_cmd
+    xstartup_cmd="proot-distro sh debian --user $active_user --shared-tmp -- env DISPLAY=$DISPLAY_NUM /usr/bin/startxfce4"
 
-    # Wait for proot/XFCE4 to exit (naturally or via trap)
-    wait "$proot_pid" 2>/dev/null || true
+    log "Starting Termux-X11 with xstartup..."
+    echo ""
+    log "┌─────────────────────────────────────────────────────────────┐"
+    log "│ Open the Termux:X11 app on your device to see the desktop. │"
+    log "│ Press Ctrl+C in this terminal to stop the session.         │"
+    log "└─────────────────────────────────────────────────────────────┘"
+    echo ""
 
-    # XFCE4 session ended on its own (e.g. user logged out from the desktop)
+    nohup termux-x11 "$DISPLAY_NUM" -ac -xstartup "$xstartup_cmd" \
+        > "$XTMP/termux-x11.log" 2>&1 & disown $!
+
+    sleep 2
+    launch_x11_app
+
+    wait "$!" 2>/dev/null || true
+
     log "XFCE4 session ended."
     shutdown
 }
