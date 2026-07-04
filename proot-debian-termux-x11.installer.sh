@@ -289,8 +289,8 @@ warn() { echo "[XFCE4][WARN] $*"; }
 #
 # 3. swrast   — Pure software fallback. No GPU. Always works but slow.
 #
-if [[ -S "$TERMUX_TMP/.virgl_test" ]] || pkill -0 -x virgl_test_server 2>/dev/null; then
-    log "VirGL server detected -> virpipe (Adreno 710 via host Turnip/kgsl)"
+if [[ -S "$TERMUX_TMP/.virgl_test" ]] || pkill -0 -x virgl_test_server_android 2>/dev/null; then
+    log "VirGL server detected -> virpipe (Adreno via host Turnip/kgsl)"
     export GALLIUM_DRIVER=virpipe
     export MESA_GL_VERSION_OVERRIDE=4.0
     export MESA_GLSL_VERSION_OVERRIDE=400
@@ -345,7 +345,7 @@ error() { echo -e "${RED}[ERR ]${NC}  $*" >&2; exit 1; }
 cleanup() {
     log "Cleaning up stale X11 / VirGL / PulseAudio state..."
     pkill -x termux-x11        2>/dev/null || true
-    pkill -x virgl_test_server 2>/dev/null || true
+    pkill -x virgl_test_server_android 2>/dev/null || true
     pkill -x pulseaudio        2>/dev/null || true
     sleep 1
 
@@ -404,13 +404,13 @@ start_virgl() {
         nohup env \
             VK_ICD_FILENAMES="$icd" \
             MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 \
-            "$PREFIX/bin/virgl_test_server" \
+            "$PREFIX/bin/virgl_test_server_android" \
             --use-gles \
             > "$XTMP/virgl.log" 2>&1 & disown $!
     else
         warn "No Adreno Vulkan ICD found — starting VirGL without explicit ICD."
         warn "GPU acceleration may fall back to software. Install mesa-vulkan-icd-freedreno."
-        nohup "$PREFIX/bin/virgl_test_server" --use-gles \
+        nohup "$PREFIX/bin/virgl_test_server_android" --use-gles \
             > "$XTMP/virgl.log" 2>&1 & disown $!
     fi
 
@@ -442,7 +442,7 @@ shutdown() {
     sleep 1
 
     # 2. Stop services on the Termux host
-    pkill -x virgl_test_server 2>/dev/null || true
+    pkill -x virgl_test_server_android 2>/dev/null || true
     pkill -x pulseaudio        2>/dev/null || true
     sleep 1
 
@@ -546,7 +546,7 @@ uninstall() {
 
     log "Stopping running services..."
     pkill -f termux-x11        2>/dev/null || true
-    pkill -f virgl_test_server  2>/dev/null || true
+    pkill -f virgl_test_server_android  2>/dev/null || true
     pulseaudio --kill           2>/dev/null || true
 
     log "Uninstall complete."
