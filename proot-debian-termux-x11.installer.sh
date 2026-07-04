@@ -2,7 +2,7 @@
 # ==============================================
 # Snapdragon / Adreno GPU Accelerated XFCE4
 # Proot Debian Manager for Termux
-# ==============================================
+# ==============================================              
 set -euo pipefail
 
 # ------------------------------
@@ -15,8 +15,6 @@ readonly TMPDIR="$PREFIX/tmp"
 readonly MAX_RETRIES=3
 readonly VULKAN_ICD="$PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json"
 readonly ACTIVE_USER_FILE="/etc/active_user"
-readonly X11_APK_PKG="com.termux.x11"
-readonly X11_APK_URL="https://github.com/termux/termux-x11/releases"
 
 # ------------------------------
 # Colors
@@ -56,18 +54,6 @@ proot_run() {
 
 debian_installed() {
     [[ -d "$PROOT/usr" ]]
-}
-
-# Checks the Termux:X11 *app* (com.termux.x11), which is a SEPARATE APK from
-# the `termux-x11-nightly` Termux package. The Termux package only provides
-# the `termux-x11` server binary; the APK is the actual Android app that
-# renders the display. Missing the APK is the #1 cause of "nothing ever
-# opens, not even a cursor."
-check_x11_apk_installed() {
-    if command -v pm >/dev/null 2>&1 && pm path "$X11_APK_PKG" >/dev/null 2>&1; then
-        return 0
-    fi
-    return 1
 }
 
 # ==============================================
@@ -116,22 +102,6 @@ install_deps() {
         log "/dev/kgsl-3d0 present — Adreno kgsl path available for VirGL host."
     else
         warn "/dev/kgsl-3d0 not found — GPU acceleration may not be available."
-    fi
-
-    # ------------------------------
-    # NEW: check the companion APK.
-    # `termux-x11-nightly` only ships the server binary; it does NOT install
-    # the Android app. Without the app there is nothing to display anything
-    # in — no window, no cursor, nothing.
-    # ------------------------------
-    if check_x11_apk_installed; then
-        log "Termux:X11 companion app is installed ($X11_APK_PKG)."
-    else
-        warn "Termux:X11 companion APK is NOT installed."
-        warn "This is a SEPARATE app from the termux-x11-nightly package."
-        warn "Install it from: $X11_APK_URL"
-        warn "(Grab the .apk that matches your device's architecture and install it"
-        warn " like any normal Android app, then re-run this checker.)"
     fi
 }
 
@@ -301,9 +271,7 @@ create_launcher() {
 readonly TERMUX_PREFIX="/data/data/com.termux/files/usr"
 readonly TERMUX_TMP="$TERMUX_PREFIX/tmp"
 readonly VULKAN_ICD="$TERMUX_PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json"
-# NOTE: DISPLAY is set by the caller (run-debian-x11), not hardcoded here.
-# Hardcoding it in two places let them silently drift out of sync before.
-: "${DISPLAY:=:0}"
+readonly DISPLAY_NUM="${DISPLAY:-:0}"
 
 log()  { echo "[XFCE4] $*"; }
 warn() { echo "[XFCE4][WARN] $*"; }
@@ -339,8 +307,8 @@ else
     export GALLIUM_DRIVER=swrast
 fi
 
-export DISPLAY
-export XDG_RUNTIME_DIR="$TERMUX_TMP"
+export DISPLAY="${DISPLAY:-:0}"
+export XDG_RUNTIME_DIR="/tmp"
 export PULSE_SERVER=127.0.0.1
 export MESA_NO_ERROR=1
 export LIBGL_ALWAYS_SOFTWARE=0
@@ -368,59 +336,21 @@ readonly PREFIX="/data/data/com.termux/files/usr"
 readonly XTMP="$PREFIX/tmp"
 readonly ACTIVE_USER_FILE="/etc/active_user"
 readonly DISPLAY_NUM=":0"
-readonly X11_APK_PKG="com.termux.x11"
-readonly X11_APK_URL="https://github.com/termux/termux-x11/releases"
-readonly X11_START_TIMEOUT=10   # seconds to wait for the X server socket
-readonly APP_START_TIMEOUT=6    # seconds to wait for the app process to appear
-readonly XFCE_START_TIMEOUT=12  # seconds to wait for xfce4-session to come up
 
 GRN='\033[0;32m'; YLW='\033[1;33m'; RED='\033[0;31m'; NC='\033[0m'
 log()   { echo -e "${GRN}[INFO]${NC}  $*"; }
 warn()  { echo -e "${YLW}[WARN]${NC}  $*"; }
 error() { echo -e "${RED}[ERR ]${NC}  $*" >&2; exit 1; }
 
-# ------------------------------
-# NEW: verify the Termux:X11 companion APK is actually installed.
-# `termux-x11-nightly` (the Termux package) only provides the `termux-x11`
-# server binary. The Android app itself (com.termux.x11) is a SEPARATE APK
-# that must be installed manually. Without it, nothing will ever appear —
-# not even the default X cursor — because there is no app to render into.
-# ------------------------------
-check_x11_apk() {
-    if ! command -v pm >/dev/null 2>&1; then
-        warn "Cannot verify Termux:X11 app installation ('pm' not available)."
-        return
-    fi
-    if ! pm path "$X11_APK_PKG" >/dev/null 2>&1; then
-        error "Termux:X11 companion app is not installed.
-       This is a SEPARATE APK from the termux-x11-nightly package.
-       Download and install it from: $X11_APK_URL
-       Then re-run this script."
-    fi
-    log "Termux:X11 app found ($X11_APK_PKG)."
-}
-
 cleanup() {
     log "Cleaning up stale X11 / VirGL / PulseAudio state..."
-
-    # NEW: force-stop the app itself, not just the server binary. A
-    # previously crashed/stuck app instance can otherwise get "resumed" in
-    # a broken, invisible state instead of freshly launched.
-    am force-stop "$X11_APK_PKG" 2>/dev/null || true
-
-    # Terminate any running X11 server first
-    pkill -x termux-x11 2>/dev/null || true
-    pkill -f "$X11_APK_PKG" 2>/dev/null || true
-
+    pkill -x termux-x11        2>/dev/null || true
     pkill -x virgl_test_server_android 2>/dev/null || true
     pkill -x pulseaudio        2>/dev/null || true
     sleep 1
 
-    # Clean X11 sockets and locks
     rm -f  "$XTMP"/.X*-lock
     rm -rf "$XTMP/.X11-unix"
-    rm -f  "$XTMP"/.virgl_test
-    rm -f  "$XTMP"/.x11-shutdown.guard
     mkdir -p "$XTMP/.X11-unix"
     chmod 1777 "$XTMP/.X11-unix"
     chmod 700  "$XTMP"
@@ -447,9 +377,17 @@ start_pulseaudio() {
     fi
 }
 
+start_x11() {
+    log "Starting Termux-X11 on display $DISPLAY_NUM ..."
+    nohup termux-x11 "$DISPLAY_NUM" -ac > "$XTMP/termux-x11.log" 2>&1 & disown $!
+    log "Termux-X11 launched (log: $XTMP/termux-x11.log)"
+    sleep 2
+}
+
 start_virgl() {
     log "Starting VirGL render server..."
 
+    # Search both common ICD locations (package version dependent)
     local icd=""
     for candidate in \
         "$PREFIX/etc/vulkan/icd.d/freedreno_icd.aarch64.json" \
@@ -460,19 +398,22 @@ start_virgl() {
 
     if [[ -n "$icd" ]]; then
         log "Adreno Vulkan ICD: $icd"
+        # Launch VirGL with Turnip/kgsl backend — no /dev/dri needed
+        # TU_DEBUG=noconform removed — not valid on Mesa >= 26 (Adreno 840)
+        # --use-egl-surfaceless removed — requires host EGL, not in Termux
         nohup env \
             VK_ICD_FILENAMES="$icd" \
             MESA_VK_DEVICE_SELECT_FORCE_DEFAULT_DEVICE=1 \
             "$PREFIX/bin/virgl_test_server_android" \
-            --use-gles \
             > "$XTMP/virgl.log" 2>&1 & disown $!
     else
         warn "No Adreno Vulkan ICD found — starting VirGL without explicit ICD."
         warn "GPU acceleration may fall back to software. Install mesa-vulkan-icd-freedreno."
-        nohup "$PREFIX/bin/virgl_test_server_android" --use-gles \
+        nohup "$PREFIX/bin/virgl_test_server_android" \
             > "$XTMP/virgl.log" 2>&1 & disown $!
     fi
 
+    # Wait and verify socket was created
     local retries=0
     while [[ $retries -lt 5 ]]; do
         sleep 1
@@ -490,51 +431,26 @@ start_virgl() {
     done
 }
 
-# NEW: wait for the X server itself to actually come up (socket present)
-# before trying to open the app against it. Previously the script assumed
-# a fixed 2s sleep was enough and never confirmed the server was alive.
-wait_for_x_server() {
-    local pid="$1"
-    local waited=0
-    log "Waiting for X server to start (pid $pid)..."
-    while (( waited < X11_START_TIMEOUT )); do
-        if ! kill -0 "$pid" 2>/dev/null; then
-            error "termux-x11 server process died immediately. Log:
-$(tail -n 15 "$XTMP/termux-x11.log" 2>/dev/null)"
-        fi
-        if [[ -e "$XTMP/.X11-unix/X${DISPLAY_NUM#:}" ]]; then
-            log "X server socket is up."
-            return 0
-        fi
-        sleep 1
-        (( waited++ ))
-    done
-    warn "X server socket did not appear after ${X11_START_TIMEOUT}s — continuing anyway."
-    warn "Log: $XTMP/termux-x11.log"
-}
-
 shutdown() {
     echo ""
     log "Shutting down session..."
 
-    # Kill the tracked XFCE4 job if we started one
-    [[ -n "${XFCE_PID:-}" ]] && kill "$XFCE_PID" 2>/dev/null || true
-
-    # Kill XFCE4 inside proot
+    # 1. Kill the XFCE4 session cleanly first
     proot-distro sh debian --user root -- \
         bash -c "pkill -x xfce4-session 2>/dev/null; pkill -x xfwm4 2>/dev/null" 2>/dev/null || true
     sleep 1
 
-    # Stop host services
+    # 2. Stop services on the Termux host
     pkill -x virgl_test_server_android 2>/dev/null || true
     pkill -x pulseaudio        2>/dev/null || true
     sleep 1
 
-    # Close the Termux-X11 app
-    am force-stop "$X11_APK_PKG" 2>/dev/null || true
-    pkill -f "$X11_APK_PKG" 2>/dev/null || true
+    # 3. Close the Termux-X11 app
+    termux-x11 "$DISPLAY_NUM" --terminate 2>/dev/null || \
+        am force-stop com.termux.x11 2>/dev/null || \
+        pkill -f "termux.x11" 2>/dev/null || true
 
-    # Clean up sockets
+    # 4. Clean up sockets and lock files
     rm -f  "$XTMP"/.X*-lock
     rm -f  "$XTMP"/.virgl_test
     rm -rf "$XTMP/.X11-unix"
@@ -546,78 +462,21 @@ shutdown() {
 }
 
 launch_x11_app() {
-    if ! command -v am >/dev/null 2>&1; then
-        log "Termux:X11 app: open it manually on your device."
-        return
+    # Open the Termux-X11 companion app on the Android side.
+    # am (Activity Manager) is available in Termux without root.
+    if command -v am >/dev/null 2>&1; then
+        log "Opening Termux-X11 app..."
+        am start \
+            --user 0 \
+            -n com.termux.x11/com.termux.x11.MainActivity \
+            2>/dev/null || true
+        sleep 1
+    else
+        log "Termux-X11 app: open it manually on your device."
     fi
-
-    log "Opening Termux:X11 app..."
-    # NEW: errors are no longer thrown away. If `am start` fails we want to
-    # know exactly why (permissions, missing activity, wrong package, etc.)
-    local am_output
-    am_output=$(am start --user 0 -n "$X11_APK_PKG/$X11_APK_PKG.MainActivity" 2>&1) \
-        || warn "am start reported an error:
-$am_output"
-
-    # NEW: confirm the app process actually came up. If it doesn't, this is
-    # almost always a missing "display over other apps" / notification
-    # permission, or the app being blocked by battery optimization.
-    local waited=0
-    while (( waited < APP_START_TIMEOUT )); do
-        if pgrep -f "$X11_APK_PKG" >/dev/null 2>&1; then
-            log "Termux:X11 app process is running."
-            return 0
-        fi
-        sleep 1
-        (( waited++ ))
-    done
-
-    warn "Termux:X11 app process never appeared after ${APP_START_TIMEOUT}s."
-    warn "Things to check:"
-    warn "  - Is the app actually installed? (Settings > Apps > Termux:X11)"
-    warn "  - Does it have 'Display over other apps' / notification permission?"
-    warn "  - Is it excluded from battery optimization?"
-    warn "  - Try opening it manually from your app drawer once, then re-run."
-}
-
-# NEW: launch XFCE4 as its own tracked background job instead of relying on
-# termux-x11's `-xstartup` flag. That flag is unreliable across builds — it
-# can silently no-op — and gives no way to see why the session failed. This
-# way we get a real PID to watch and a log file to inspect.
-start_xfce4_session() {
-    local user="$1"
-    log "Starting XFCE4 session for user: $user"
-
-    nohup proot-distro sh debian --user "$user" --shared-tmp -- \
-        env DISPLAY="$DISPLAY_NUM" /usr/bin/startxfce4 \
-        > "$XTMP/xfce4.log" 2>&1 & disown $!
-    XFCE_PID=$!
-
-    local waited=0
-    while (( waited < XFCE_START_TIMEOUT )); do
-        if ! kill -0 "$XFCE_PID" 2>/dev/null; then
-            warn "XFCE4 session process exited early (after ${waited}s). Log:"
-            tail -n 25 "$XTMP/xfce4.log" 2>/dev/null | while IFS= read -r line; do
-                warn "xfce4: $line"
-            done
-            return 1
-        fi
-        if pgrep -f xfce4-session >/dev/null 2>&1; then
-            log "XFCE4 session is running (pid $XFCE_PID)."
-            return 0
-        fi
-        sleep 1
-        (( waited++ ))
-    done
-
-    warn "XFCE4 did not confirm startup after ${XFCE_START_TIMEOUT}s."
-    warn "It may still be starting slowly, or check: $XTMP/xfce4.log"
-    return 1
 }
 
 main() {
-    check_x11_apk
-
     local active_user
     active_user=$(
         proot-distro sh debian --user root -- \
@@ -629,43 +488,29 @@ main() {
 
     log "Session user : $active_user"
     log "Display      : $DISPLAY_NUM"
+    log "Press Ctrl+C or close this terminal to end the session gracefully."
 
+    # Register trap — catches Ctrl+C (INT), terminal close (HUP), and kill (TERM)
     trap shutdown INT HUP TERM
 
     cleanup
     start_pulseaudio
+    start_x11
+    launch_x11_app
     start_virgl
 
-    log "Starting Termux-X11 server..."
-    echo ""
-    log "┌─────────────────────────────────────────────────────────────┐"
-    log "│ Open the Termux:X11 app on your device to see the desktop. │"
-    log "│ Press Ctrl+C in this terminal to stop the session.         │"
-    log "└─────────────────────────────────────────────────────────────┘"
-    echo ""
+    log "Launching XFCE4 in proot..."
+    # Run in background so the trap above can fire when needed
+    proot-distro sh debian \
+        --user "$active_user" \
+        --shared-tmp \
+        -- env DISPLAY="$DISPLAY_NUM" /usr/bin/startxfce4 &
+    local proot_pid=$!
 
-    # NOTE: no `-xstartup` here anymore. That flag is unreliable across
-    # termux-x11 builds (can silently no-op) and swallows any error from the
-    # desktop session. XFCE4 is launched explicitly below instead, as its
-    # own job with its own log, so failures are actually visible.
-    nohup termux-x11 "$DISPLAY_NUM" -ac \
-        > "$XTMP/termux-x11.log" 2>&1 & disown $!
-    local x11_pid=$!
+    # Wait for proot/XFCE4 to exit (naturally or via trap)
+    wait "$proot_pid" 2>/dev/null || true
 
-    # Confirm the X server is actually up before doing anything else.
-    wait_for_x_server "$x11_pid"
-
-    launch_x11_app
-
-    # Launch the actual desktop session and confirm it stays up.
-    if ! start_xfce4_session "$active_user"; then
-        warn "XFCE4 may not be visible. Re-check $XTMP/xfce4.log for the real error"
-        warn "(common causes: dbus session bus failing to start, xfwm4/compositor"
-        warn "crashing on GPU driver issues, or a broken user profile)."
-    fi
-
-    wait "$x11_pid" 2>/dev/null || true
-
+    # XFCE4 session ended on its own (e.g. user logged out from the desktop)
     log "XFCE4 session ended."
     shutdown
 }
@@ -681,28 +526,11 @@ EOF
 # ==============================================
 run_debian() {
     [[ -x "$LAUNCHER" ]] || error "Launcher not found. Run step 4 first."
-    log "Launching desktop session in background..."
-    nohup "$LAUNCHER" > "$TMPDIR/x11-launcher.log" 2>&1 &
-    disown $!
-    log "Desktop launching — check Termux:X11 app."
-    log "To stop the session later, re-run and choose option 5 again (cleanup runs first)."
-    log "If nothing appears, check: $TMPDIR/x11-launcher.log"
+    exec "$LAUNCHER"
 }
 
 # ==============================================
-# 6. CHECK TERMUX:X11 APP (NEW)
-# ==============================================
-check_x11_app_menu() {
-    if check_x11_apk_installed; then
-        log "Termux:X11 companion app is installed ($X11_APK_PKG)."
-    else
-        warn "Termux:X11 companion APK is NOT installed."
-        warn "Install it from: $X11_APK_URL"
-    fi
-}
-
-# ==============================================
-# 7. UNINSTALL
+# 6. UNINSTALL
 # ==============================================
 uninstall() {
     warn "This will permanently remove the Debian container, launcher, and all GPU configs."
@@ -737,8 +565,7 @@ print_menu() {
     echo "  3) Add / configure user"
     echo "  4) Create launcher scripts"
     echo "  5) Run XFCE4 desktop"
-    echo "  6) Check Termux:X11 app installation"
-    echo "  7) Uninstall Debian"
+    echo "  6) Uninstall Debian"
     echo
     echo "  q) Quit"
     echo
@@ -749,13 +576,12 @@ main_menu() {
         print_menu
         read -rp ">> " opt
         case "$opt" in
-            1) install_deps        ;;
-            2) install_debian      ;;
-            3) add_user            ;;
-            4) create_launcher     ;;
-            5) run_debian          ;;
-            6) check_x11_app_menu  ;;
-            7) uninstall           ;;
+            1) install_deps    ;;
+            2) install_debian  ;;
+            3) add_user        ;;
+            4) create_launcher ;;
+            5) run_debian      ;;
+            6) uninstall       ;;
             q|Q) log "Bye!"; exit 0 ;;
             *) warn "Invalid option: '$opt'" ;;
         esac
