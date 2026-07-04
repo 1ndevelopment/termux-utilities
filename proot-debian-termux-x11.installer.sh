@@ -213,6 +213,18 @@ if [[ ! -d "/lib/gl4es" ]]; then
     echo "[INFO] gl4es installed."
 fi
 
+# Install box64 (x64_86 wrapper for arm64 devices)
+if [[ ! -d "/usr/local/bin/box64" ]]; then
+    echo "[INFO] Building box64..."
+    git clone https://github.com/ptitSeb/box64 /tmp/box64
+    cd /tmp/box64 && mkdir build && cd build
+    cmake .. -DARM64=1 -DCMAKE_BUILD_TYPE=RelWithDebInfo
+    make -j$(nproc)
+    make install
+    rm -rf /tmp/box64
+    echo "[INFO] box64 installed."
+fi
+
 # Disable XFWM compositor (prevents GL crashes on Adreno)
 xfconf-query -c xfwm4 -p /general/use_compositing -n -t bool -s false 2>/dev/null || true
 
