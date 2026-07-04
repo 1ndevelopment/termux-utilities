@@ -237,7 +237,7 @@ extra_goodies() {
             WINE_URL=$(curl -fsSL https://api.github.com/repos/Kron4ek/Wine-Builds/releases/latest | \
                 jq -r '[.assets[] | select(.name | test("^wine-[0-9.]+-x86\\.tar\\.xz$"))] | .[0].browser_download_url')
             proot_run root "
-            curl -fSL --progress-bar -o /tmp/wine-x86.tar.xz "\$WINE_URL";
+            curl -fSL --progress-bar -o /tmp/wine-x86.tar.xz $WINE_URL;
             mkdir -p /usr/local/bin/wine-bin
             tar -xJf /tmp/wine-x86.tar.xz -C /usr/local/bin/wine-bin --strip-components=1
             ln -s /usr/local/bin/wine-bin/bin/wine /usr/local/bin/wine && ln -s /usr/local/bin/wine-bin/bin/winecfg /usr/local/bin/winecfg
@@ -283,7 +283,7 @@ extra_goodies() {
             FLOORP_URL=$(curl -fsSL https://api.github.com/repos/Floorp-Projects/Floorp/releases/latest | \
                 jq -r '[.assets[] | select(.name | contains("aarch64") and contains("linux") and endswith(".tar.xz"))] | .[0].browser_download_url')
             proot_run root "
-            curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz "\$FLOORP_URL"
+            curl -fSL --progress-bar -o /tmp/floorp-linux-aarch64.tar.xz $FLOORP_URL
             mkdir -p /usr/local/bin/floorp-bin
             tar -xJf /tmp/floorp-linux-aarch64.tar.xz -C /usr/local/bin/floorp-bin --strip-components=1
             ln -s /usr/local/bin/floorp-bin/floorp /usr/local/bin/floorp
