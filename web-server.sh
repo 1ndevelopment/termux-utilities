@@ -67,7 +67,7 @@ cmd_install() {
 
 gen_caddyfile() {
     mkdir -p "$STATE_DIR" "$RUN_DIR" "$LOG_DIR" "$DOCROOT"
-    if [[ ! -f "$DOCROOT/index.html" ]]; then
+    if [[ ! -s "$DOCROOT/index.html" ]]; then
         cat > "$DOCROOT/index.html" <<'EOF'
 <!doctype html><meta charset="utf-8">
 <title>it works</title>
@@ -121,6 +121,9 @@ cmd_start() {
     sleep 0.5
     if ! is_pid_alive "$pid"; then
         rm -f "$PIDFILE"
+        if grep -q 'address already in use' "$LOGFILE" 2>/dev/null; then
+            die "port ${PORT} is already in use by another process — try: PORT=8081 $0 start"
+        fi
         die "caddy exited immediately, check $LOGFILE"
     fi
 
