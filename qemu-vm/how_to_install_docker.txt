@@ -101,7 +101,7 @@ https://dl-cdn.alpinelinux.org/alpine/v3.19/main
 https://dl-cdn.alpinelinux.org/alpine/v3.19/community
 EOF
 
-apk update && apk add docker docker-compose
+apk update && apk add docker docker-compose bash git
 
 11. Start docker:
 
