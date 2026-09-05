@@ -159,7 +159,19 @@ EOF
 ## 10. Install Docker
 
 ```bash
-apk update && apk add docker docker-compose bash git
+apk update && apk add docker docker-compose bash git sudo
+```
+
+```bash
+su -
+addgroup admin wheel
+
+visudo
+## in the editor uncomment:
+## %wheel ALL=(ALL:ALL) ALL
+
+addgroup admin docker
+
 ```
 
 ## 11. Start and enable Docker
