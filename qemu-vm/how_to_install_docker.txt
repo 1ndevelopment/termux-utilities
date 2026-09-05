@@ -37,21 +37,31 @@ vi answerfile
 [i]
 Paste;
 
-KEYMAPOPTS="tr"
-HOSTNAMEOPTS="-n alpine"
+```
+KEYMAPOPTS=none
+HOSTNAMEOPTS="localhost"
+DEVDOPTS=mdev
+
 INTERFACESOPTS="auto lo
 iface lo inet loopback
 
 auto eth0
 iface eth0 inet dhcp
-    hostname alpine
+	hostname localhost
 "
-TIMEZONEOPTS="-z UTC"
-PROXYOPTS="none"
-APKREPOSOPTS="http://dl-cdn.alpinelinux.org/alpine/v3.20/main http://dl-cdn.alpinelinux.org/alpine/v3.20/community"
-SSHDOPTS="-c openssh"
-NTPOPTS="-c busybox"
-DISKOPTS="-v -m sys -s 0 /dev/sda"
+
+DNSOPTS=none
+TIMEZONEOPTS="-z America/Los_Angeles"
+PROXYOPTS=none
+APKREPOSOPTS="-1"
+USEROPTS="-a -u -f admin admin"
+#USERSSHKEY=none
+SSHDOPTS=openssh
+NTPOPTS=chrony
+DISKOPTS="-m sys /dev/vda"
+LBUOPTS=none
+APKCACHEOPTS=none
+```
 
 Then press:
 [esc], [:wq]
@@ -63,6 +73,10 @@ sed -i -E 's/(local kernel_opts)=.*/\1="console=ttyS0"/' /sbin/setup-disk
 6. Run installation to disk:
 
 setup-alpine -f answerfile
+
+# To suppress the interactive "erase disk?" prompt, run as:
+
+ERASE_DISKS=/dev/vda setup-alpine -f answerfile
 
 7. after installation run:
 
