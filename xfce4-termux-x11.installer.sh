@@ -21,8 +21,8 @@ yes | pkg upgrade
 echo "allow-external-apps = true" >> ~/.termux/termux.properties && termux-reload-settings
 pkg install x11-repo tur-repo && pkg install termux-x11-nightly xwayland
 pkg install xfce4
-echo -n "\nInstall Code , Firefox & VLC?\n[y/n]: " && read i
-[ "$i" = y ] && { pkg install code-oss code-is-code-oss firefox vlc-qt -y ; }
+echo -n "\nInstall VLC?\n[y/n]: " && read i
+[ "$i" = y ] && { pkg install vlc-qt -y ; }
 pkg install mesa-zink virglrenderer-mesa-zink vulkan-loader-android virglrenderer-android glmark2
 
 rm -r $PREFIX/share/fonts/0xProto
@@ -60,6 +60,26 @@ echo "start-xfce-x11"
 echo ""
 }
 
+uninstalldeps() {
+echo ""
+echo "Removing XFCE4 and related packages..."
+pkg remove xfce4 -y
+pkg remove termux-x11-nightly xwayland -y
+pkg remove x11-repo tur-repo -y
+pkg remove mesa-zink virglrenderer-mesa-zink vulkan-loader-android virglrenderer-android glmark2 -y
+echo -n "\nRemove VLC? (if installed) [y/n]: " && read u
+[ "$u" = y ] && { pkg remove vlc-qt -y ; }
+pkg autoremove -y
+rm -rf $PREFIX/share/fonts/0xProto
+}
+
+uninstallexec() {
+rm -f $PREFIX/bin/start-xfce-x11
+echo ""
+echo "Uninstall complete."
+echo "All XFCE4 Termux:x11 components have been removed."
+}
+
 prompt() {
 echo ""
 echo "TERMUX X11 XFCE INSTALLER"
@@ -67,7 +87,20 @@ echo ""
 }
 
 prompt
-installdeps
-placexec
+echo -n "Install or Uninstall? [i/u]: " && read choice
+case "$choice" in
+i)
+  installdeps
+  placexec
+  ;;
+u)
+  uninstalldeps
+  uninstallexec
+  ;;
+*)
+  echo "Invalid option. Exiting."
+  exit 1
+  ;;
+esac
 
 # GALLIUM_DRIVER=zink MESA_GL_VERSION_OVERRIDE=4.3COMPAT glmark2
