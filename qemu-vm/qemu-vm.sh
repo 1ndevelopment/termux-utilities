@@ -12,7 +12,9 @@ DISK_FORMAT="qcow2"
 ISO_FILENAME="alpine-virt-3.19.1-x86_64.iso"
 ISO_PATH="$VM_DIR/$ISO_FILENAME"
 ISO_URL="https://dl-cdn.alpinelinux.org/alpine/v3.19/releases/x86_64/alpine-virt-3.19.1-x86_64.iso"
-BIOS="$PREFIX/share/qemu/edk2-x86_64-code.fd"
+FIRMWARE="bios"                              # boot firmware: bios (SeaBIOS) or uefi (OVMF/EDK2)
+EFI_CODE="$PREFIX/share/qemu/edk2-x86_64-code.fd"
+EFI_VARS="$VM_DIR/edk2_x86_64_vars.fd"       # writable UEFI variable store (auto-created for uefi)
 VM_RAM="2048"
 VM_CPUS="2"
 SSH_PORT="2222"
@@ -31,6 +33,7 @@ DISK_FORMAT="$DISK_FORMAT"
 VM_RAM="$VM_RAM"
 VM_CPUS="$VM_CPUS"
 SSH_PORT="$SSH_PORT"
+FIRMWARE="$FIRMWARE"
 EOF
 }
 
@@ -63,6 +66,7 @@ val()  { echo -e "${CYAN}${BOLD}$1${RESET}"; }
 qemu_installed() { command -v qemu-system-x86_64 &>/dev/null; }
 iso_exists()     { [[ -f "$ISO_PATH" ]]; }
 disk_exists()    { [[ -f "$(disk_path)" ]]; }
+disk_has_os()    { local s; s=$(stat -c %s "$(disk_path)" 2>/dev/null || echo 0); (( s > 1048576 )); }
 
 status_icon() {
   if $1; then echo -e "${GREEN}✔${RESET}"; else echo -e "${DIM}·${RESET}"; fi
@@ -208,15 +212,17 @@ do_vm_settings() {
     echo "  ╔══════════════════════════════════════╗"
     echo "  ║            VM Settings               ║"
     echo "  ╚══════════════════════════════════════╝"
-    echo -e "${RESET}"
+echo -e "${RESET}"
     echo -e "  Current settings:"
     echo -e "    RAM      : $(val "${VM_RAM} MB")"
     echo -e "    CPUs     : $(val "$VM_CPUS")"
     echo -e "    SSH port : $(val "$SSH_PORT")"
+    echo -e "    Firmware : $(val "$FIRMWARE")"
     echo ""
     echo -e "  ${CYAN}1)${RESET} Change RAM"
     echo -e "  ${CYAN}2)${RESET} Change CPU count"
     echo -e "  ${CYAN}3)${RESET} Change SSH port"
+    echo -e "  ${CYAN}4)${RESET} Change firmware"
     echo ""
     echo -e "  ${CYAN}b)${RESET} Back"
     echo ""
@@ -266,6 +272,13 @@ do_vm_settings() {
           ok "SSH port set to $SSH_PORT"
           save_config
         fi
+        ;;
+      4)
+        prompt_select \
+          "Firmware" \
+          "bios — SeaBIOS, most reliable for Alpine (recommended). uefi — OVMF/EDK2, with writable varstore." \
+          "FIRMWARE" "bios" "uefi"
+        save_config
         ;;
       b|B) return ;;
       *) err "Invalid option: $choice" ;;
@@ -321,6 +334,42 @@ do_full_install() {
   ok "All setup steps complete — choose option 5 to boot the installer."
 }
 
+# ── Boot helpers ──────────────────────────────────────────────────
+ensure_efi_vars() {
+  if [[ "$FIRMWARE" == "uefi" ]]; then
+    if [[ ! -f "$EFI_CODE" ]]; then
+      err "EFI firmware not found: $EFI_CODE"
+      return 1
+    fi
+    if [[ ! -f "$EFI_VARS" ]]; then
+      mkdir -p "$(dirname "$EFI_VARS")"
+      cp "$EFI_CODE" "$EFI_VARS"
+      ok "Created UEFI variable store: $EFI_VARS"
+    fi
+  fi
+}
+
+# build_qemu_cmd <disk> <cdrom|''> <boot_order>
+build_qemu_cmd() {
+  local disk="$1" cdrom="$2" boot="${3:-c}"
+  local qemu=(qemu-system-x86_64 -machine q35 -m "$VM_RAM" -smp cpus="$VM_CPUS" -cpu qemu64)
+  if [[ "$FIRMWARE" == "uefi" ]]; then
+    ensure_efi_vars || return 1
+    qemu+=(-drive if=pflash,format=raw,read-only=on,file="$EFI_CODE")
+    qemu+=(-drive if=pflash,format=raw,file="$EFI_VARS")
+  else
+    qemu+=(-boot order="$boot")
+  fi
+  qemu+=(-drive file="$disk",if=virtio)
+  if [[ -n "$cdrom" ]]; then
+    qemu+=(-cdrom "$cdrom")
+  fi
+  qemu+=(-netdev user,id=n1,hostfwd=tcp::"$SSH_PORT"-:22)
+  qemu+=(-device virtio-net,netdev=n1)
+  qemu+=(-nographic)
+  "${qemu[@]}"
+}
+
 do_boot_installer() {
   step "Booting OS installer"
   local disk
@@ -330,23 +379,18 @@ do_boot_installer() {
   if ! iso_exists;     then err "ISO not found. Run option 1 or 3 first."; return; fi
 
   echo ""
-  info "Log in as root (no password), then run: setup-alpine"
-  info "Disk → vda  |  Use disk → sys  |  Erase → y"
-  info "After install completes, run: reboot"
-  info "Then use option 6 to boot normally."
+  info "Log in as root (no password), then install Alpine:"
+  info "  setup-alpine            (interactive), or"
+  info "  ERASE_DISKS=/dev/vda setup-alpine -f /path/to/answerfile"
+  info "Disk → vda  |  Use disk → sys  |  Erase → y     (vda = the virtio disk)"
+  info "After the install finishes: poweroff, then use option 6 to boot normally."
+  if ! disk_has_os; then
+    info ""
+    info "Note: your disk still has no OS — this run is what installs it."
+  fi
   echo -e "\n  ${YELLOW}Ctrl+A then X to exit QEMU${RESET}\n"
 
-  qemu-system-x86_64 \
-    -machine q35 \
-    -m "$VM_RAM" \
-    -smp cpus="$VM_CPUS" \
-    -cpu qemu64 \
-    -drive if=pflash,format=raw,read-only,file="$BIOS" \
-    -drive file="$disk",if=virtio \
-    -cdrom "$ISO_PATH" \
-    -netdev user,id=n1,hostfwd=tcp::"${SSH_PORT}"-:22 \
-    -device virtio-net,netdev=n1 \
-    -nographic
+  build_qemu_cmd "$disk" "$ISO_PATH" "dc"
 }
 
 do_boot_vm() {
@@ -356,18 +400,21 @@ do_boot_vm() {
   if ! qemu_installed; then err "QEMU not installed. Run option 1 or 2 first."; return; fi
   if ! disk_exists;    then err "No virtual disk found. Run option 1 or 4 first."; return; fi
 
+  if ! disk_has_os; then
+    echo ""
+    err "Disk appears empty — no OS installed yet."
+    info "If you haven't installed Alpine yet, boot the installer (option 5) first."
+    echo -ne "  ${YELLOW}Boot anyway? [y/N]: ${RESET}"
+    read -r confirm
+    if [[ "${confirm,,}" != "y" ]]; then
+      info "Cancelled"
+      return
+    fi
+  fi
+
   echo -e "\n  ${YELLOW}Ctrl+A then X to exit QEMU${RESET}\n"
 
-  qemu-system-x86_64 \
-    -machine q35 \
-    -m "$VM_RAM" \
-    -smp cpus="$VM_CPUS" \
-    -cpu qemu64 \
-    -drive if=pflash,format=raw,read-only,file="$BIOS" \
-    -drive file="$disk",if=virtio \
-    -netdev user,id=n1,hostfwd=tcp::"${SSH_PORT}"-:22 \
-    -device virtio-net,netdev=n1 \
-    -nographic
+  build_qemu_cmd "$disk" "" "c"
 }
 
 do_ssh() {
@@ -432,8 +479,9 @@ show_menu() {
   echo -e "    $(status_icon qemu_installed) QEMU installed"
   echo -e "    $(status_icon iso_exists)    ISO downloaded"
   echo -e "    $(status_icon disk_exists)   Virtual disk created"
+  echo -e "    $(status_icon disk_has_os)   OS installed"
   echo ""
-  echo -e "  ${DIM}Disk: $DISK_SIZE ${DISK_FORMAT} · RAM: ${VM_RAM}MB · CPUs: ${VM_CPUS} · SSH: :${SSH_PORT}${RESET}"
+  echo -e "  ${DIM}Firmware: $FIRMWARE · Disk: $DISK_SIZE ${DISK_FORMAT} · RAM: ${VM_RAM}MB · CPUs: ${VM_CPUS} · SSH: :${SSH_PORT}${RESET}"
   echo ""
   echo -e "  ${BOLD}Setup${RESET}"
   echo -e "    ${CYAN}1)${RESET} Full install        ${DIM}(runs all setup steps)${RESET}"
@@ -448,7 +496,7 @@ show_menu() {
   echo ""
   echo -e "  ${BOLD}Settings${RESET}"
   echo -e "    ${CYAN}8)${RESET} Virtual disk settings ${DIM}(size, format, directory)${RESET}"
-  echo -e "    ${CYAN}9)${RESET} VM settings           ${DIM}(RAM, CPUs, SSH port)${RESET}"
+  echo -e "    ${CYAN}9)${RESET} VM settings           ${DIM}(RAM, CPUs, SSH port, firmware)${RESET}"
   echo ""
   echo -e "  ${BOLD}Maintenance${RESET}"
   echo -e "    ${CYAN}d)${RESET} Delete ISO          ${DIM}(free up space after install)${RESET}"
