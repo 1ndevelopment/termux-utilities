@@ -20,6 +20,9 @@ BIOS_VARS_TEMPLATE="$PREFIX/share/qemu/edk2-i386-vars.fd"
 VM_RAM="2048"
 VM_CPUS="2"
 SSH_PORT="2222"
+# Space-separated host ports forwarded to the same port inside the VM.
+# e.g. "8080 3000 5432" → docker -p 8080:8080 -p 3000:3000 -p 5432:5432
+FORWARD_PORTS="${FORWARD_PORTS:-8080}"
 
 # Disk path is derived — always in sync with format
 disk_path() { echo "$VM_DIR/alpine.${DISK_FORMAT}"; }
@@ -35,6 +38,7 @@ DISK_FORMAT="$DISK_FORMAT"
 VM_RAM="$VM_RAM"
 VM_CPUS="$VM_CPUS"
 SSH_PORT="$SSH_PORT"
+FORWARD_PORTS="$FORWARD_PORTS"
 FIRMWARE="$FIRMWARE"
 EOF
 }
@@ -43,6 +47,10 @@ load_config() {
   if [[ -f "$CONFIG_FILE" ]]; then
     source "$CONFIG_FILE"
     ISO_PATH="$VM_DIR/$ISO_FILENAME"
+    # Migrate old single-port config to the list format
+    if [[ -z "${FORWARD_PORTS:-}" && -n "${DOCKER_PORT:-}" ]]; then
+      FORWARD_PORTS="$DOCKER_PORT"
+    fi
   fi
 }
 
@@ -95,6 +103,26 @@ build_firmware_args() {
       -drive if=pflash,format=raw,file="$BIOS_VARS"
     )
   fi
+}
+
+# Builds the user-mode netdev args: SSH + every port in FORWARD_PORTS.
+# Invalid entries are silently dropped so a bad config can't break boot.
+NETDEV_ARGS=()
+build_netdev_args() {
+  NETDEV_ARGS=()
+  local fwds="hostfwd=tcp::${SSH_PORT}-:22"
+  local p
+  for p in $FORWARD_PORTS; do
+    if [[ "$p" =~ ^[0-9]+$ ]] && (( p >= 1024 && p <= 65535 )); then
+      fwds+=",hostfwd=tcp::${p}-:${p}"
+    else
+      err "Ignoring invalid forwarded port: '$p'"
+    fi
+  done
+  NETDEV_ARGS=(
+    -netdev "user,id=n1,${fwds}"
+    -device virtio-net,netdev=n1
+  )
 }
 
 # ── Prompt helpers ────────────────────────────────────────────────
@@ -239,15 +267,17 @@ do_vm_settings() {
     echo "  ╚══════════════════════════════════════╝"
     echo -e "${RESET}"
     echo -e "  Current settings:"
-    echo -e "    RAM      : $(val "${VM_RAM} MB")"
-    echo -e "    CPUs     : $(val "$VM_CPUS")"
-    echo -e "    SSH port : $(val "$SSH_PORT")"
-    echo -e "    Firmware : $(val "$FIRMWARE")"
+    echo -e "    RAM          : $(val "${VM_RAM} MB")"
+    echo -e "    CPUs         : $(val "$VM_CPUS")"
+    echo -e "    SSH port     : $(val "$SSH_PORT")"
+    echo -e "    Forward ports: $(val "$FORWARD_PORTS")"
+    echo -e "    Firmware     : $(val "$FIRMWARE")"
     echo ""
     echo -e "  ${CYAN}1)${RESET} Change RAM"
     echo -e "  ${CYAN}2)${RESET} Change CPU count"
     echo -e "  ${CYAN}3)${RESET} Change SSH port"
-    echo -e "  ${CYAN}4)${RESET} Change firmware"
+    echo -e "  ${CYAN}4)${RESET} Change forwarded ports"
+    echo -e "  ${CYAN}5)${RESET} Change firmware"
     echo ""
     echo -e "  ${CYAN}b)${RESET} Back"
     echo ""
@@ -299,6 +329,27 @@ do_vm_settings() {
         fi
         ;;
       4)
+        local old_ports="$FORWARD_PORTS"
+        prompt_input \
+          "Forwarded ports" \
+          "Space-separated list, each forwarded to the same port inside the VM. e.g. 8080 3000 5432. Run containers with -p <port>:<port>." \
+          "$FORWARD_PORTS" "FORWARD_PORTS"
+        local valid=1 p
+        for p in $FORWARD_PORTS; do
+          if [[ ! "$p" =~ ^[0-9]+$ ]] || (( p < 1024 || p > 65535 )); then
+            valid=0
+            break
+          fi
+        done
+        if (( valid )); then
+          ok "Forwarded ports set to: $FORWARD_PORTS"
+          save_config
+        else
+          err "Invalid port in list — ports must be 1024–65535. Reverting."
+          FORWARD_PORTS="$old_ports"
+        fi
+        ;;
+      5)
         prompt_select \
           "Firmware" \
           "bios — SeaBIOS, boots syslinux (recommended). uefi — OVMF, boots grub-efi. Must match how the OS was installed." \
@@ -375,6 +426,7 @@ do_boot_installer() {
   echo -e "\n  ${YELLOW}Ctrl+A then X to exit QEMU${RESET}\n"
 
   build_firmware_args
+  build_netdev_args
   qemu-system-x86_64 \
     -machine q35 \
     -m "$VM_RAM" \
@@ -383,8 +435,7 @@ do_boot_installer() {
     "${FW_ARGS[@]}" \
     -drive file="$disk",if=virtio \
     -cdrom "$ISO_PATH" \
-    -netdev user,id=n1,hostfwd=tcp::"${SSH_PORT}"-:22 \
-    -device virtio-net,netdev=n1 \
+    "${NETDEV_ARGS[@]}" \
     -nographic
 }
 
@@ -398,6 +449,7 @@ do_boot_vm() {
   echo -e "\n  ${YELLOW}Ctrl+A then X to exit QEMU${RESET}\n"
 
   build_firmware_args
+  build_netdev_args
   qemu-system-x86_64 \
     -machine q35 \
     -m "$VM_RAM" \
@@ -405,8 +457,7 @@ do_boot_vm() {
     -cpu qemu64 \
     "${FW_ARGS[@]}" \
     -drive file="$disk",if=virtio \
-    -netdev user,id=n1,hostfwd=tcp::"${SSH_PORT}"-:22 \
-    -device virtio-net,netdev=n1 \
+    "${NETDEV_ARGS[@]}" \
     -nographic
 }
 
@@ -473,7 +524,7 @@ show_menu() {
   echo -e "    $(status_icon iso_exists)    ISO downloaded"
   echo -e "    $(status_icon disk_exists)   Virtual disk created"
   echo ""
-  echo -e "  ${DIM}Disk: $DISK_SIZE ${DISK_FORMAT} · RAM: ${VM_RAM}MB · CPUs: ${VM_CPUS} · SSH: :${SSH_PORT} · Firmware: ${FIRMWARE}${RESET}"
+  echo -e "  ${DIM}Disk: $DISK_SIZE ${DISK_FORMAT} · RAM: ${VM_RAM}MB · CPUs: ${VM_CPUS} · SSH: :${SSH_PORT} · Fwd: ${FORWARD_PORTS} · Firmware: ${FIRMWARE}${RESET}"
   echo ""
   echo -e "  ${BOLD}Setup${RESET}"
   echo -e "    ${CYAN}1)${RESET} Full install        ${DIM}(runs all setup steps)${RESET}"
