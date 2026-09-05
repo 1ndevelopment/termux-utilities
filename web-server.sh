@@ -1,9 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/bash
 #
-# web-server.sh — manage a Caddy static file server on Termux
+# web-server.sh — manage an nginx static file server on Termux
 #
 # Usage:
-#   ./web-server.sh install            install caddy + termux-api
+#   ./web-server.sh install            install nginx + termux-api
 #   ./web-server.sh start              start server (idempotent)
 #   ./web-server.sh stop               stop server
 #   ./web-server.sh restart
@@ -26,9 +26,9 @@ BIND="${BIND:-127.0.0.1}"
 STATE_DIR="$HOME/.web-server"
 RUN_DIR="$STATE_DIR/run"
 LOG_DIR="$STATE_DIR/logs"
-CADDYFILE="$STATE_DIR/Caddyfile"
-PIDFILE="$RUN_DIR/caddy.pid"
-LOGFILE="$LOG_DIR/caddy.log"
+NGINX_CONF="$STATE_DIR/nginx.conf"
+PIDFILE="$RUN_DIR/nginx.pid"
+LOGFILE="$LOG_DIR/nginx.log"
 TUNNEL_PIDFILE="$RUN_DIR/cloudflared.pid"
 TUNNEL_LOGFILE="$LOG_DIR/cloudflared.log"
 
@@ -59,13 +59,13 @@ running_pid() {
 
 cmd_install() {
     pkg update -y
-    pkg install -y caddy termux-api
-    log "installed caddy + termux-api"
+    pkg install -y nginx termux-api
+    log "installed nginx + termux-api"
     log "cloudflared not in Termux repos; install manually if you want 'tunnel':"
     log "  see https://github.com/cloudflare/cloudflared/releases (aarch64 binary)"
 }
 
-gen_caddyfile() {
+gen_nginx_conf() {
     mkdir -p "$STATE_DIR" "$RUN_DIR" "$LOG_DIR" "$DOCROOT"
     if [[ ! -s "$DOCROOT/index.html" ]]; then
         cat > "$DOCROOT/index.html" <<'EOF'
@@ -74,24 +74,41 @@ gen_caddyfile() {
 <p>Termux web-server.sh is serving this file.</p>
 EOF
     fi
-    cat > "$CADDYFILE" <<EOF
-{
-    admin off
+
+    local mime="$PREFIX/etc/nginx/mime.types"
+    local types_line
+    if [[ -f "$mime" ]]; then
+        types_line="include $mime;"
+    else
+        types_line=$'types {\n    text/html html htm;\n    text/css css;\n    text/xml xml;\n    text/plain txt;\n    application/javascript js;\n    application/json json;\n    image/png png;\n    image/jpeg jpg jpeg;\n    image/svg+xml svg;\n}\n'
+    fi
+
+    cat > "$NGINX_CONF" <<EOF
+worker_processes 1;
+pid ${PIDFILE};
+error_log ${LOG_DIR}/nginx-error.log;
+
+events {
+    worker_connections 512;
 }
 
-http://${BIND}:${PORT} {
-    root * ${DOCROOT}
-    file_server
-    encode gzip
-    log {
-        output file ${LOGFILE}
+http {
+    access_log ${LOG_DIR}/nginx-access.log;
+    ${types_line}
+
+    server {
+        listen ${BIND}:${PORT};
+        server_name _;
+        root ${DOCROOT};
+        index index.html;
+        autoindex off;
     }
 }
 EOF
 }
 
 cmd_start() {
-    need_bin caddy
+    need_bin nginx
     mkdir -p "$RUN_DIR" "$LOG_DIR"
 
     local existing
@@ -101,7 +118,7 @@ cmd_start() {
         return 0
     fi
 
-    gen_caddyfile
+    gen_nginx_conf
 
     # wake-lock is best-effort: don't fail startup if termux-api isn't installed
     if command -v termux-wake-lock >/dev/null 2>&1; then
@@ -111,23 +128,25 @@ cmd_start() {
         log "termux-wake-lock not found (install termux-api) — Android may kill this under memory pressure"
     fi
 
-    nohup caddy run --config "$CADDYFILE" --adapter caddyfile \
+    nohup nginx -c "$NGINX_CONF" \
         >> "$LOGFILE" 2>&1 &
     local pid=$!
     disown "$pid"
-    echo "$pid" > "$PIDFILE"
 
     # verify it didn't die immediately (bad config, port in use, etc.)
+    # nginx writes its pid (via the 'pid' directive) once it starts.
     sleep 0.5
-    if ! is_pid_alive "$pid"; then
+    local spid
+    spid="$(running_pid "$PIDFILE")"
+    if [[ -z "$spid" ]]; then
         rm -f "$PIDFILE"
-        if grep -q 'address already in use' "$LOGFILE" 2>/dev/null; then
+        if grep -qi 'address already in use' "$LOGFILE" "$LOG_DIR/nginx-error.log" 2>/dev/null; then
             die "port ${PORT} is already in use by another process — try: PORT=8081 $0 start"
         fi
-        die "caddy exited immediately, check $LOGFILE"
+        die "nginx exited immediately, check $LOGFILE"
     fi
 
-    log "started (pid $pid), serving $DOCROOT on http://${BIND}:${PORT}"
+    log "started (pid $spid), serving $DOCROOT on http://${BIND}:${PORT}"
 }
 
 cmd_stop() {
