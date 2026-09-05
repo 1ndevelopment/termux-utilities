@@ -105,6 +105,70 @@ build_firmware_args() {
   fi
 }
 
+# ── Pre-flight checks ────────────────────────────────────────────
+# Number of QEMU instances already running (never includes this script).
+running_vms() {
+  pgrep -cf "qemu-system-x86[_]64" 2>/dev/null || true
+}
+
+# 0 = host port is free, 1 = already in use (LISTEN).
+host_port_busy() {
+  local port="$1"
+  if command -v ss &>/dev/null; then
+    ss -tln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$" && return 0
+  elif command -v netstat &>/dev/null; then
+    netstat -tln 2>/dev/null | awk '{print $4}' | grep -qE "[:.]${port}$" && return 0
+  fi
+  # Fallback: /proc/net/tcp{,6} — only LISTEN (0A) state sockets.
+  awk -v p="$port" '
+    $4 == "0A" {
+      ip = $2; sub(/.*:/, "", ip)
+      if (strtonum("0x" ip) == p) found = 1
+    }
+    END { exit found ? 1 : 0 }
+  ' /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+# Aborts boot with a clear message if a VM is already running or a
+# forwarded host port is taken — otherwise the cryptic QEMU error
+# "could not set up host forwarding rule" is what the user sees.
+preflight_boot() {
+  local n
+  n=$(running_vms)
+  if (( n > 0 )); then
+    err "Another VM is already running ($n QEMU process) and holds the forwarded host ports."
+    err "Booting a second VM on the same ports fails with:"
+    err "  could not set up host forwarding rule"
+    echo ""
+    echo -e "  ${CYAN}1)${RESET} Kill the running VM and boot this one"
+    echo -e "  ${CYAN}2)${RESET} Abort — let the existing VM keep running"
+    echo ""
+    echo -ne "  ${BOLD}Choose an option: ${RESET}"
+    read -r choice
+    if [[ "$choice" == "1" ]]; then
+      pkill qemu-system-x86_64
+      info "Waiting for the old VM to release its ports..."
+      sleep 2
+      return 0
+    fi
+    info "Aborted — nothing changed."
+    return 1
+  fi
+
+  local p busy=0 ports=("$SSH_PORT" $FORWARD_PORTS)
+  for p in "${ports[@]}"; do
+    if host_port_busy "$p"; then
+      err "Host port $p is already in use by another program — the VM cannot forward it."
+      busy=1
+    fi
+  done
+  if (( busy )); then
+    err "Free the port, or change SSH/Forwarded ports under Settings (option 9)."
+    return 1
+  fi
+  return 0
+}
+
 # Builds the user-mode netdev args: SSH + every port in FORWARD_PORTS.
 # Invalid entries are silently dropped so a bad config can't break boot.
 NETDEV_ARGS=()
@@ -417,6 +481,7 @@ do_boot_installer() {
   if ! qemu_installed; then err "QEMU not installed. Run option 1 or 2 first."; return; fi
   if ! disk_exists;    then err "No virtual disk found. Run option 1 or 4 first."; return; fi
   if ! iso_exists;     then err "ISO not found. Run option 1 or 3 first."; return; fi
+  if ! preflight_boot; then return; fi
 
   echo ""
   info "Log in as root (no password), then run: setup-alpine"
@@ -445,6 +510,7 @@ do_boot_vm() {
   disk="$(disk_path)"
   if ! qemu_installed; then err "QEMU not installed. Run option 1 or 2 first."; return; fi
   if ! disk_exists;    then err "No virtual disk found. Run option 1 or 4 first."; return; fi
+  if ! preflight_boot; then return; fi
 
   echo -e "\n  ${YELLOW}Ctrl+A then X to exit QEMU${RESET}\n"
 
