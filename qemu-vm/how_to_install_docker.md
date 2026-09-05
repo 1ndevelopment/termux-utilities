@@ -1,4 +1,4 @@
-# Alpine Linux in QEMU (Termux) — with Docker
+# Alpine Linux in QEMU (Termux) with Docker
 
 Boots Alpine Linux under QEMU on Termux, installs it to a virtual disk, and sets up Docker inside.
 
