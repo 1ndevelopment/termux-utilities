@@ -22,7 +22,7 @@ VM_CPUS="2"
 SSH_PORT="2222"
 # Space-separated host ports forwarded to the same port inside the VM.
 # e.g. "8080 3000 5432" → docker -p 8080:8080 -p 3000:3000 -p 5432:5432
-FORWARD_PORTS="${FORWARD_PORTS:-8080}"
+FORWARD_PORTS="${FORWARD_PORTS:-5001 8080 8081 8443 9000 9090 9443 3000 3001 5000 3306 5432 6379 27017 1883 8883}"
 
 # Disk path is derived — always in sync with format
 disk_path() { echo "$VM_DIR/alpine.${DISK_FORMAT}"; }
