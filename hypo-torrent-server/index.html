@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hypo — torrent server (aarch64)</title>
+<style>
+:root{color-scheme:dark light}
+body{font-family:system-ui,sans-serif;margin:0;background:#0f1115;color:#e8eaf0}
+header{padding:14px 18px;background:#171b22;border-bottom:1px solid #2a303b;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0}
+header h1 span{color:#7dd3a8}
+main{padding:16px;max-width:1100px;margin:0 auto}
+.card{background:#171b22;border:1px solid #2a303b;border-radius:10px;padding:14px;margin-bottom:14px}
+input,button,select{background:#0f1115;color:#e8eaf0;border:1px solid #3a4250;border-radius:8px;padding:8px 10px}
+button{cursor:pointer}button:hover{border-color:#7dd3a8}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px;border-bottom:1px solid #2a303b;text-align:left;vertical-align:middle}
+.bar{height:8px;background:#0f1115;border:1px solid #3a4250;border-radius:99px;overflow:hidden;min-width:120px}
+.bar>i{display:block;height:100%;background:#7dd3a8}
+.muted{color:#9aa3b2}.small{font-size:12px}
+.pill{display:inline-block;padding:2px 8px;border-radius:99px;border:1px solid #3a4250;font-size:12px}
+.st-downloading{color:#8ab4ff}.st-seeding{color:#7dd3a8}.st-paused{color:#9aa3b2}.st-metadata{color:#f0c674}
+.actions button{margin:2px}
+</style>
+</head>
+<body>
+<header>
+<h1>hypo <span>torrent server</span></h1>
+<span class="muted small" id="srv"></span>
+<span style="flex:1"></span>
+<button onclick="refresh()">⟳ refresh</button>
+</header>
+<main>
+<div class="card">
+<h3 style="margin-top:0">Add torrent</h3>
+<div class="row">
+<input id="magnet" placeholder="magnet:?xt=urn:btih:…" style="flex:2;min-width:260px">
+<button onclick="addMagnet()">Add magnet</button>
+</div>
+<div class="row" style="margin-top:8px">
+<input id="url" placeholder="https://…/*.torrent" style="flex:2;min-width:260px">
+<button onclick="addUrl()">Add URL</button>
+<input type="file" id="file" accept=".torrent">
+<button onclick="addFile()">Upload .torrent</button>
+</div>
+<div class="muted small" id="msg"></div>
+</div>
+<div class="card">
+<h3 style="margin-top:0">Torrents <span class="muted small" id="count"></span></h3>
+<div style="overflow-x:auto">
+<table>
+<thead><tr><th>Name</th><th>Size</th><th>Progress</th><th>↓ / ↑</th><th>Peers</th><th>Status</th><th>Actions</th></tr></thead>
+<tbody id="rows"><tr><td colspan="7" class="muted">loading…</td></tr></tbody>
+</table>
+</div>
+</div>
+<div class="card">
+<h3 style="margin-top:0">Files <span class="muted small">click to download completed files</span></h3>
+<div class="row"><select id="tsel"></select><button onclick="loadFiles()">Show files</button></div>
+<div id="files" class="small" style="margin-top:8px"></div>
+</div>
+</main>
+<script>
+let cache=[];
+function fmt(n){if(n==null)return"–";if(n<1024)return n+" B";if(n<1048576)return(n/1024).toFixed(1)+" KiB";if(n<1073741824)return(n/1048576).toFixed(1)+" MiB";return(n/1073741824).toFixed(2)+" GiB"}
+function fmtR(n){if(n==null||n<10&&n>0)return n.toFixed(0)+" B/s";return fmt(n)+"/s"}
+async function refresh(){
+ try{
+  const r=await fetch("/api/torrents");const j=await r.json();
+  cache=j.torrents;
+  document.getElementById("srv").textContent=`${j.torrents.length} torrents · dl ${j.download_dir} · p2p :${j.listen_port} · dht :${j.dht_port}`;
+  document.getElementById("count").textContent=`(${j.torrents.length})`;
+  const tb=document.getElementById("rows");tb.innerHTML="";
+  const sel=document.getElementById("tsel");const cur=sel.value;sel.innerHTML="";
+  for(const t of j.torrents){
+   const o=document.createElement("option");o.value=t.info_hash;o.textContent=t.name;sel.appendChild(o);
+   const tr=document.createElement("tr");
+   const pct=(t.progress*100).toFixed(1);
+   tr.innerHTML=`<td><b></b><div class="muted small"></div></td>
+   <td></td><td><div class="bar"><i style="width:${pct}%"></i></div><div class="small muted">${pct}% · ${t.have}/${t.pieces} pieces</div></td>
+   <td class="small"></td><td></td><td><span class="pill st-${t.status}">${t.status}</span>${t.error?`<div class="small" style="color:#f08a8a">${t.error}</div>`:""}</td>
+   <td class="actions"></td>`;
+   tr.children[0].children[0].textContent=t.name;
+   tr.children[0].children[1].textContent=t.info_hash.slice(0,16)+"…";
+   tr.children[1].textContent=fmt(t.size);
+   tr.children[3].textContent=`${fmtR(t.down_rate)} / ${fmtR(t.up_rate)}`;
+   tr.children[4].textContent=`${t.peers} (${t.known_peers})`;
+   const btns=tr.children[6];
+   const b1=document.createElement("button");b1.textContent=t.paused?"Resume":"Pause";
+   b1.onclick=()=>action(t.info_hash,t.paused?"resume":"pause");btns.appendChild(b1);
+   const b2=document.createElement("button");b2.textContent="Remove";b2.onclick=()=>{if(confirm("Remove torrent (keep files)?"))action(t.info_hash,"remove")};btns.appendChild(b2);
+   const b3=document.createElement("button");b3.textContent="Files";b3.onclick=()=>{sel.value=t.info_hash;loadFiles()};btns.appendChild(b3);
+   tb.appendChild(tr);
+  }
+  if(cur)sel.value=cur;
+  if(!j.torrents.length)tb.innerHTML='<tr><td colspan="7" class="muted">no torrents yet — add a magnet or .torrent above</td></tr>';
+ }catch(e){document.getElementById("rows").innerHTML='<tr><td colspan="7">API unreachable: '+e+"</td></tr>"}
+}
+async function action(ih,a){
+ await fetch("/api/action",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({info_hash:ih,action:a})});
+ refresh();
+}
+async function addMagnet(){
+ const v=document.getElementById("magnet").value.trim();if(!v)return;
+ say(await postAdd({magnet:v}));document.getElementById("magnet").value="";
+}
+async function addUrl(){
+ const v=document.getElementById("url").value.trim();if(!v)return;
+ say(await postAdd({url:v}));document.getElementById("url").value="";
+}
+async function addFile(){
+ const f=document.getElementById("file").files[0];if(!f)return say("choose a .torrent file first");
+ const fd=new FormData();fd.append("file",f);
+ const r=await fetch("/api/add",{method:"POST",body:fd});say(await r.json());
+}
+async function postAdd(o){
+ const r=await fetch("/api/add",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(o)});
+ return await r.json();
+}
+function say(j){document.getElementById("msg").textContent=JSON.stringify(j).slice(0,300);refresh()}
+async function loadFiles(){
+ const ih=document.getElementById("tsel").value;if(!ih)return;
+ const r=await fetch("/api/files?ih="+ih);const j=await r.json();
+ const d=document.getElementById("files");d.innerHTML="";
+ if(j.error){d.textContent=j.error;return}
+ for(const f of j.files){
+  const a=document.createElement("div");
+  const link=document.createElement("a");link.style.color="#8ab4ff";
+  link.href="/download?ih="+ih+"&idx="+f.index;link.textContent="⬇ "+f.path;
+  a.appendChild(link);a.appendChild(document.createTextNode(" · "+fmt(f.length)));
+  d.appendChild(a);
+ }
+}
+setInterval(refresh,2500);refresh();
+</script>
+</body>
+</html>
