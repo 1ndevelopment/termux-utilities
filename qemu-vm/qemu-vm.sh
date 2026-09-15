@@ -111,7 +111,7 @@ running_vms() {
   pgrep -cf "qemu-system-x86[_]64" 2>/dev/null || true
 }
 
-# 0 = host port is free, 1 = already in use (LISTEN).
+# Returns 0 when busy (LISTEN) so `if host_port_busy` is true; 1 when free.
 host_port_busy() {
   local port="$1"
   if command -v ss &>/dev/null; then
@@ -125,7 +125,7 @@ host_port_busy() {
       ip = $2; sub(/.*:/, "", ip)
       if (strtonum("0x" ip) == p) found = 1
     }
-    END { exit found ? 1 : 0 }
+    END { exit found ? 0 : 1 }
   ' /proc/net/tcp /proc/net/tcp6 2>/dev/null
 }
 
