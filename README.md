@@ -39,7 +39,7 @@ configuration (`source .env`), so create it next to the script before running.
 
 ### [ollama-llm](ollama-llm_termux.installer.sh)
 Clone + serve Ollama and run `deepseek-r1:1.5b`. A minimal starter, not a full
-installer — expect to build Ollama from source.
+installer - expect to build Ollama from source.
 
 ### [apk_decomp](apk_decomp/apk_decomp.sh)
 Decompile an APK in Termux via APKTool 2.12.1 + OpenJDK 17 (installed on demand).
@@ -81,7 +81,7 @@ the host/Waydroid side.
 
 ## Virtualization / chroot / VM
 
-### [chroot-manager](chroot/chroot-manager.sh) — real chroot (**root**)
+### [chroot-manager](chroot/chroot-manager.sh) - real chroot (**root**)
 Interactive manager for real (not proot) chroot instances on a rooted device.
 Requires `su` and `curl`. Instances live in `/data/local/chroots` by default;
 override with `CHROOT_BASE`.
@@ -110,7 +110,7 @@ inside the chroot. While an instance is mounted, the scripts bind a tmpfs copy
 over `usr/bin/sudo`, so `sudo` still elevates (`su` and `passwd` remain
 unusable from an unprivileged login).
 
-### [shell](chroot/shell.sh) — quick enter (**root**)
+### [shell](chroot/shell.sh) - quick enter (**root**)
 One-shot entry into an instance created above, without the menu.
 
 ```bash
@@ -158,7 +158,7 @@ Installs `termux-x11` + `scrcpy` and mirrors the Android screen with
 ## Servers
 
 ### [hypo-torrent-server](hypo-torrent-server/README.md)
-`hypo` — a minimal BitTorrent server with a web GUI, written in pure Python
+`hypo` - a minimal BitTorrent server with a web GUI, written in pure Python
 stdlib (3.9+, no `pip install`, nothing to compile for aarch64). Handles
 `.torrent` files, magnet links, HTTP/UDP trackers and DHT, with rarest-first
 downloading, SHA1 verification, resume, seeding and a single-file web UI.
