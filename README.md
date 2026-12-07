@@ -123,10 +123,47 @@ to sh), and unmounts everything on exit/Ctrl-C. `CHROOT_BASE` must match the
 manager.
 
 ### [qemu-vm](qemu-vm/qemu-vm.sh)
-Interactive Alpine Linux QEMU manager for Termux with an idempotent menu:
-full install, QEMU install, ISO download, qcow2/raw disk create, boot installer
-/ boot VM, SSH (`-p 2222`), disk + VM settings (RAM/CPU/ports/firmware
-`bios|uefi`), and delete ISO/disk. Settings persist in `~/.abe-vm.conf`.
+Interactive multi-OS QEMU manager for Termux. Guests are x86_64 and run under
+QEMU TCG (Android has no KVM), with one disk, ISO and firmware/console state
+per OS.
+
+| Guest | Installer | Default console |
+| --- | --- | --- |
+| Alpine Linux | `setup-alpine` | serial |
+| Debian (netinst) | Debian installer | curses |
+| Ubuntu Server LTS | subiquity | curses |
+| Arch Linux | `archinstall` | curses |
+| Fedora Server | Anaconda | curses |
+| Rocky Linux | Anaconda | curses |
+| Custom ISO | your ISO | vnc (5906) |
+
+Non-Alpine guests default to curses (VGA text in the terminal). The script
+extracts each ISO's kernel/initrd and boots it on a text console (nomodeset
+VGA for curses, console=ttyS0 for serial), so no VNC viewer is needed. Serial
+is also supported for every installer. Custom ISOs default to VNC because the
+script does not know where their kernel lives. VNC runs on loopback, one port
+per guest (5901-5906; the menu shows the address); connect any VNC viewer app
+on this device. VNC binds only to `127.0.0.1` because it has no password.
+`Ctrl+C` in the Termux session stops the VM. To use serial or curses on an
+installed guest, configure a text console inside that guest first.
+
+The menu does full install, QEMU install, ISO download, qcow2/raw disk create,
+boot installer / boot VM, SSH, stop VM, OS and disk/VM settings, and delete
+ISO/disk. ISOs are resolved from the upstream release index at download time
+(latest Alpine, current Debian, newest Ubuntu LTS point release, current Arch /
+Fedora / Rocky), verified against the upstream SHA256 list, and resumed if a
+download is interrupted.
+
+Forwarded ports bind to `127.0.0.1` by default; switch to `0.0.0.0` in VM
+settings to expose them on the LAN. Global settings persist in
+`~/.abe-vm.conf`; firmware, console and SSH user persist per guest in
+`<VM_DIR>/.<distro>.vm.conf`.
+
+```bash
+./qemu-vm.sh              # interactive manager
+./qemu-vm.sh --list-os    # supported guests and installer notes
+./qemu-vm.sh --self-test  # internal validation checks
+```
 
 See also: [answerfile](qemu-vm/answerfile),
 [how_to_install_docker.md](qemu-vm/how_to_install_docker.md),
