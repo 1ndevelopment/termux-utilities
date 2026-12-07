@@ -31,7 +31,7 @@ is_mountpoint() {
 
 unmount_all() {
     local m target
-    for m in dev/pts sys proc dev; do
+    for m in usr/bin/sudo dev/pts sys proc dev; do
         target="$DEST/$m"
         is_mountpoint "$target" || continue
         # A plain retry is enough; Android's toybox umount has no -l.
@@ -68,6 +68,15 @@ if ! su -c "
     echo "Mount failed; cleaning up." >&2
     unmount_all
     exit 1
+fi
+
+# /data is nosuid, so bind a tmpfs copy over sudo to keep setuid working.
+SHIM="$BASE_DIR/.shim"
+if su -c "[ -f $D/usr/bin/sudo ]"; then
+    su -c "mkdir -p $(shq "$SHIM")" 2>/dev/null
+    is_mountpoint "$SHIM" || su -c "mount -t tmpfs tmpfs $(shq "$SHIM")" 2>/dev/null || true
+    su -c "cp -af $D/usr/bin/sudo $(shq "$SHIM/$NAME-sudo") && chmod 4755 $(shq "$SHIM/$NAME-sudo")" 2>/dev/null &&
+        su -c "mount --bind $(shq "$SHIM/$NAME-sudo") $D/usr/bin/sudo" 2>/dev/null || true
 fi
 
 # Unmount on Ctrl-C, kill, or normal exit.

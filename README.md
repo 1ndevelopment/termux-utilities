@@ -105,6 +105,11 @@ upstream release indexes at download time (Ubuntu base, Alpine
 Extraction preserves numeric ownership, and `/etc/resolv.conf` + `/etc/hosts`
 are written fresh.
 
+Android mounts `/data` with `nosuid`, which normally breaks setuid `sudo`
+inside the chroot. While an instance is mounted, the scripts bind a tmpfs copy
+over `usr/bin/sudo`, so `sudo` still elevates (`su` and `passwd` remain
+unusable from an unprivileged login).
+
 ### [shell](chroot/shell.sh) — quick enter (**root**)
 One-shot entry into an instance created above, without the menu.
 

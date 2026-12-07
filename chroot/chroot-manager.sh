@@ -74,7 +74,7 @@ is_mounted() {
 mounts_left() {
     local dest m
     dest=$(instance_path "$1")
-    for m in sdcard sys proc dev/pts dev; do
+    for m in usr/bin/sudo sdcard sys proc dev/pts dev; do
         is_mountpoint "$dest/$m" && return 0
     done
     return 1
@@ -214,10 +214,26 @@ fetch_rootfs() {
 
 # ---------- mounts ----------
 
+# Android mounts /data with nosuid, which disables setuid sudo inside the
+# chroot. Bind a tmpfs copy over usr/bin/sudo so it can still elevate.
+shim_sudo() {
+    local dest b shim
+    dest=$(instance_path "$1")
+    b="$dest/usr/bin/sudo"
+    rsh "[ -f $(shq "$b") ]" || return 0
+    is_mountpoint "$b" && return 0
+    shim="$BASE_DIR/.shim"
+    rsh "mkdir -p $(shq "$shim")" || return 0
+    is_mountpoint "$shim" || rsh "mount -t tmpfs tmpfs $(shq "$shim")" 2>/dev/null || return 0
+    rsh "cp -af $(shq "$b") $(shq "$shim/$1-sudo") && chmod 4755 $(shq "$shim/$1-sudo")" || return 0
+    rsh "mount --bind $(shq "$shim/$1-sudo") $(shq "$b")" 2>/dev/null || true
+}
+
 mount_instance() {
     local dest
     dest=$(instance_path "$1")
     if is_mounted "$1"; then
+        shim_sudo "$1"
         return 0
     fi
     # Clear leftovers from a partially mounted instance.
@@ -240,6 +256,7 @@ mount_instance() {
         return 1
     }
     rsh "mount -o bind /sdcard $(shq "$dest/sdcard")" 2>/dev/null || true
+    shim_sudo "$1"
     return 0
 }
 
@@ -247,7 +264,7 @@ mount_instance() {
 unmount_instance() {
     local dest m
     dest=$(instance_path "$1")
-    for m in sdcard sys proc dev/pts dev; do
+    for m in usr/bin/sudo sdcard sys proc dev/pts dev; do
         rsh "umount $(shq "$dest/$m") 2>/dev/null || umount -l $(shq "$dest/$m") 2>/dev/null || true"
     done
     ! mounts_left "$1"
