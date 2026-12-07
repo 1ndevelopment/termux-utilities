@@ -110,12 +110,7 @@ inside the chroot. While an instance is mounted, the scripts bind a tmpfs copy
 over `usr/bin/sudo`, so `sudo` still elevates (`su` and `passwd` remain
 unusable from an unprivileged login).
 
-Docker/Podman cannot run in these chroots: the Android kernel here is built
-without `CONFIG_PID_NS` and `CONFIG_USER_NS`, so `dockerd`/`runc` cannot create
-containers. Use [qemu-vm](qemu-vm/qemu-vm.sh) for Docker
-(see [how_to_install_docker.md](qemu-vm/how_to_install_docker.md)).
-
-### [shell](chroot/shell.sh) - quick enter (**root**)
+### [shell](chroot/shell.sh) — quick enter (**root**)
 One-shot entry into an instance created above, without the menu.
 
 ```bash
