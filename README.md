@@ -1,48 +1,171 @@
 ## termux-utilities
 
-A bunch of useful Android Termux scripts that have been written over the years.
+A bunch of useful Android Termux scripts that have been written over the years:
+backups, APK tooling, chroots and VMs, X11 desktops, and a small torrent server.
 
+Most scripts are interactive; the managers (chroot, QEMU, web server) are safe
+to re-run. Anything that needs root says so explicitly.
 
-## Scripts & Installers
+- [Requirements](#requirements)
+- [Scripts & installers](#scripts--installers)
+- [Shells](#shells)
+- [Virtualization / chroot / VM](#virtualization--chroot--vm)
+- [X11 GUI](#x11-gui)
+- [Servers](#servers)
 
-* ### [backup-tool](backup-tool_termux.sh)
-  Backup & restore all Termux packages (`packages.list`) + `$HOME`.
+## Requirements
 
-* ### [bulk-apk](bulk-apk_termux.installer.sh)
-  Bulk-install individual & split APKs at once (requires root).
+- Termux (F-Droid or GitHub build; the Play Store build is outdated).
+- Root via KernelSU/Magisk only for the scripts marked **root**.
+- `pkg install curl` where noted; every installer pulls its own remaining packages.
 
-* ### [ollama-llm](ollama-llm_termux.installer.sh)
-  Clone + serve Ollama and run `deepseek-r1:1.5b`.
+Run scripts from a checkout of this repo, e.g.:
 
-* ### [apk_decomp](apk_decomp/apk_decomp.sh)
-  Decompile an APK in Termux via APKTool 2.12.1 + OpenJDK 17. Usage: `bash apk_decomp/apk_decomp.sh <path_to_apk>`.
+```bash
+git clone <this-repo-url> termux-utilities
+cd termux-utilities
+chmod +x *.sh
+```
 
-* ### [web-server](web-server.sh)
-  Manage an nginx static file server on Termux: `install|start|stop|restart|status|logs|tunnel|tunnel-stop`. Config via `PORT` (default 8080), `DOCROOT` (default `~/public`), `BIND` (default 127.0.0.1). Optional `cloudflared` tunnel + `termux-api` wake-lock.
+## Scripts & installers
 
-## shells
+### [backup-tool](backup-tool_termux.sh)
+Backup & restore all Termux packages (`packages.list`) plus `$HOME`.
+Writes a restorable archive so a fresh Termux can be brought back quickly.
 
-* ### [ohmyzsh-shell](ohmyzsh-shell_termux.installer.sh)
-  Installs zsh + oh-my-zsh + powerlevel10k, lsd, fastfetch, termux-style, zsh-autosuggestions.
+### [bulk-apk](bulk-apk_termux.installer.sh)
+Bulk-install individual & split APKs at once (**root**). Reads local `.env`
+configuration (`source .env`), so create it next to the script before running.
 
-* ### [tsh-termux-waydroid-shell](tsh_termux-waydroid-shell.sh)
-  Enter Termux from Waydroid/host root shell: sets Android DNS, launches Termux if needed, pre-resolves Termux mirrors/GitHub into `/etc/hosts`, then `nsenter + su` into Termux as bash login shell.
+### [ollama-llm](ollama-llm_termux.installer.sh)
+Clone + serve Ollama and run `deepseek-r1:1.5b`. A minimal starter, not a full
+installer — expect to build Ollama from source.
+
+### [apk_decomp](apk_decomp/apk_decomp.sh)
+Decompile an APK in Termux via APKTool 2.12.1 + OpenJDK 17 (installed on demand).
+
+```bash
+bash apk_decomp/apk_decomp.sh <path_to_apk>
+```
+
+### [web-server](web-server.sh)
+Manage an nginx static file server on Termux.
+
+```bash
+./web-server.sh install|start|stop|restart|status|logs|tunnel|tunnel-stop
+```
+
+Config via env vars (all optional):
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `8080` | Listen port |
+| `DOCROOT` | `~/public` | Directory to serve |
+| `BIND` | `127.0.0.1` | Use `0.0.0.0` to expose on LAN |
+
+Optional `cloudflared` tunnel and a `termux-api` wake-lock keep it reachable
+while the screen is off.
+
+## Shells
+
+### [ohmyzsh-shell](ohmyzsh-shell_termux.installer.sh)
+Installs zsh + oh-my-zsh + powerlevel10k, plus `lsd`, `fastfetch`,
+`termux-style`, `cmatrix`, `speedtest-go` and `zsh-autosuggestions`. Appends
+aliases (`ls`, `speedtest`, `biggest`, `matrix`) to `~/.zshrc`.
+
+### [tsh-termux-waydroid-shell](tsh_termux-waydroid-shell.sh)
+Enter Termux from a Waydroid/host root shell: sets Android DNS, launches Termux
+if needed, pre-resolves Termux mirrors/GitHub into `/etc/hosts`, then
+`nsenter + su` into Termux as a bash login shell. Meant to be run as root from
+the host/Waydroid side.
 
 ## Virtualization / chroot / VM
 
-* ### [alpine-chroot-setup](alpine-chroot-setup.sh)
-  Real chroot Alpine Linux on a **rooted** device (tiny ~3 MB minirootfs, no debootstrap). Internal install by default, or `--sdcard PATH [--size MB]` for exFAT/FAT SD cards via loop-mounted ext4 image. Enter with `bash $PREFIX/bin/enter-alpine.sh`, uninstall with `--uninstall`.
+### [chroot-manager](chroot/chroot-manager.sh) — real chroot (**root**)
+Interactive manager for real (not proot) chroot instances on a rooted device.
+Requires `su` and `curl`. Instances live in `/data/local/chroots` by default;
+override with `CHROOT_BASE`.
 
-* ### [qemu-vm](qemu-vm/qemu-vm.sh)
-  Interactive Alpine Linux QEMU manager for Termux (idempotent menu): full install, QEMU install, ISO download, qcow2/raw disk create, boot installer / boot VM, SSH (`-p 2222`), disk + VM settings (RAM/CPU/ports/firmware bios|uefi), delete ISO/disk. See also [answerfile](qemu-vm/answerfile), [how_to_install_docker.md](qemu-vm/how_to_install_docker.md), [notes.md](qemu-vm/notes.md).
+```bash
+bash chroot/chroot-manager.sh
+```
 
-## x11 GUI
+Menu actions: create, enter shell, run a command, mount/unmount, show info,
+delete, and clear the rootfs cache. On create you pick a source:
 
-* ### [proot-debian-termux-x11](proot-debian-termux-x11.installer.sh)
-  Snapdragon/Adreno GPU-accelerated XFCE4 proot-Debian manager (Termux:X11, virgl/zink, Vulkan freedreno).
+1. Ubuntu base (arm64)
+2. Debian bookworm (arm64, LXC rootfs)
+3. Alpine minirootfs (arm64)
+4. Custom tarball path or URL
 
-* ### [xfce4-termux-x11](xfce4-termux-x11.installer.sh)
-  Installs XFCE4 + Termux:X11-nightly + mesa-zink/virgl + Nerd Fonts (0xProto).
+Downloads are cached in `$CHROOT_BASE/.rootfs-cache`, so instances can be
+created offline after the first fetch. Rootfs URLs are resolved from the
+upstream release indexes at download time (Ubuntu base, Alpine
+`latest-stable`, and the LXC arm64 image index), which avoids stale/404 links.
+Extraction preserves numeric ownership, and `/etc/resolv.conf` + `/etc/hosts`
+are written fresh.
 
-* ### [scrcpy-termux-x11](scrcpy-termux-x11.installer.sh)
-  Installs `termux-x11` + `scrcpy` and mirrors Android with `--no-audio`.
+### [shell](chroot/shell.sh) — quick enter (**root**)
+One-shot entry into an instance created above, without the menu.
+
+```bash
+bash chroot/shell.sh [name]        # default: $CHROOT_NAME, then "alpine"
+CHROOT_BASE=/data/local/chroots bash chroot/shell.sh debian
+```
+
+Mounts `dev`, `proc`, `sys`, `dev/pts`, runs the instance's bash (falling back
+to sh), and unmounts everything on exit/Ctrl-C. `CHROOT_BASE` must match the
+manager.
+
+### [qemu-vm](qemu-vm/qemu-vm.sh)
+Interactive Alpine Linux QEMU manager for Termux with an idempotent menu:
+full install, QEMU install, ISO download, qcow2/raw disk create, boot installer
+/ boot VM, SSH (`-p 2222`), disk + VM settings (RAM/CPU/ports/firmware
+`bios|uefi`), and delete ISO/disk. Settings persist in `~/.abe-vm.conf`.
+
+See also: [answerfile](qemu-vm/answerfile),
+[how_to_install_docker.md](qemu-vm/how_to_install_docker.md),
+[notes.md](qemu-vm/notes.md).
+
+## X11 GUI
+
+### [proot-debian-termux-x11](proot-debian-termux-x11.installer.sh)
+Snapdragon/Adreno GPU-accelerated XFCE4 proot-Debian manager for Termux:X11,
+with virgl/zink and Vulkan freedreno. Menu-driven:
+
+1. Install Termux dependencies
+2. Install Debian container (GPU support)
+3. Install extra goodies
+4. Add / configure user
+5. Create launcher scripts
+6. Run XFCE4 desktop
+7. Uninstall Debian
+
+### [xfce4-termux-x11](xfce4-termux-x11.installer.sh)
+Installs XFCE4 + Termux:X11-nightly + mesa-zink/virgl + Nerd Fonts (0xProto),
+and enables `allow-external-apps` in `~/.termux/termux.properties`. Offers VLC
+during install.
+
+### [scrcpy-termux-x11](scrcpy-termux-x11.installer.sh)
+Installs `termux-x11` + `scrcpy` and mirrors the Android screen with
+`--no-audio`.
+
+## Servers
+
+### [hypo-torrent-server](hypo-torrent-server/README.md)
+`hypo` — a minimal BitTorrent server with a web GUI, written in pure Python
+stdlib (3.9+, no `pip install`, nothing to compile for aarch64). Handles
+`.torrent` files, magnet links, HTTP/UDP trackers and DHT, with rarest-first
+downloading, SHA1 verification, resume, seeding and a single-file web UI.
+
+```bash
+pkg install python
+python3 hypo-torrent-server/app.py \
+  --port 8080 \
+  --download-dir ~/storage/downloads/hypo \
+  --state-dir ~/.hypo
+# open http://localhost:8080/
+```
+
+REST API and all options are documented in the
+[server README](hypo-torrent-server/README.md).
