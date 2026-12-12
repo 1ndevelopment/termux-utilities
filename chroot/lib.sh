@@ -58,7 +58,7 @@ is_mounted() {
 mounts_left() {
     local dest m
     dest=$(instance_path "$1")
-    for m in usr/bin/sudo sdcard sys proc dev/pts dev; do
+    for m in usr/bin/sudo sdcard sys/fs/cgroup sys proc dev/shm dev/pts dev data/local/tmp; do
         is_mountpoint "$dest/$m" && return 0
     done
     return 1
@@ -220,7 +220,7 @@ mount_instance() {
     dest=$(instance_path "$name")
     CHROOT_MADE_MOUNTS=()
 
-    rsh "mkdir -p $(shq "$dest/dev/pts") $(shq "$dest/proc") $(shq "$dest/sys") $(shq "$dest/sdcard")" || return 1
+    rsh "mkdir -p $(shq "$dest/dev/pts") $(shq "$dest/dev/shm") $(shq "$dest/proc") $(shq "$dest/sys") $(shq "$dest/sys/fs/cgroup") $(shq "$dest/data/local/tmp") $(shq "$dest/sdcard")" || return 1
 
     if ! mount_new "$dest/dev" "mount -o bind /dev $(shq "$dest/dev")"; then
         c_red "bind /dev failed"
@@ -242,6 +242,18 @@ mount_instance() {
         mount_rollback
         return 1
     fi
+    # /dev/shm: containers and several daemons need a writable shared memory
+    # mount; Android's /dev has none.
+    mount_new "$dest/dev/shm" "mount -t tmpfs tmpfs $(shq "$dest/dev/shm")" \
+        || c_yellow "Could not mount /dev/shm."
+    # cgroup v2 is a separate mount, so a fresh sysfs does not show it. Bind
+    # the host hierarchy so dockerd/systemd can see the controllers.
+    mount_new "$dest/sys/fs/cgroup" "mount -o bind /sys/fs/cgroup $(shq "$dest/sys/fs/cgroup")" \
+        || c_yellow "Could not bind /sys/fs/cgroup."
+    # runc writes its per-process spec to /data/local/tmp, which exists only
+    # on the Android side; without it "docker exec" cannot find the file.
+    mount_new "$dest/data/local/tmp" "mount -o bind /data/local/tmp $(shq "$dest/data/local/tmp")" \
+        2>/dev/null || true
     mount_new "$dest/sdcard" "mount -o bind /sdcard $(shq "$dest/sdcard")" 2>/dev/null || true
 
     shim_sudo "$name"
@@ -253,7 +265,7 @@ mount_instance() {
 unmount_instance() {
     local dest m
     dest=$(instance_path "$1")
-    for m in usr/bin/sudo sdcard sys proc dev/pts dev; do
+    for m in usr/bin/sudo sdcard data/local/tmp sys/fs/cgroup dev/shm sys proc dev/pts dev; do
         rsh "umount $(shq "$dest/$m") 2>/dev/null || umount -l $(shq "$dest/$m") 2>/dev/null || true"
     done
     # The sudo shim is shared by instances, so only remove it when nothing
