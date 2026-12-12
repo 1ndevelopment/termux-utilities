@@ -99,6 +99,9 @@ start)
             </dev/null >>"$LOG" 2>&1 &
         disown 2>/dev/null || true
         if wait_socket; then
+            # Networks that already exist need their routes/FORWARD rules;
+            # run it again here, after dockerd has recreated them.
+            rsh "sh $(shq "$SELF_DIR/docker-net.sh") up" >/dev/null 2>&1 || true
             c_green "Docker is up for '$NAME'."
             rsh "chroot $(shq "$DEST") /usr/bin/docker info --format '{{.ServerVersion}}' 2>/dev/null" || true
         else

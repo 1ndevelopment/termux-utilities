@@ -40,6 +40,15 @@ fi
 
 echo 1 > /proc/sys/net/ipv4/ip_forward
 
+# dockerd runs with --iptables=false, so nothing maintains bridge filtering.
+# With bridge-nf-call-* on, netd's FORWARD chain sees bridged container
+# traffic and drops what it does not know: container-to-container TCP (for
+# example forgejo -> db:5432) then times out even though ping and DNS work.
+# Stock Android has no BRIDGE_NETFILTER at all, so 0 is the normal state.
+for f in iptables ip6tables arptables; do
+    echo 0 > /proc/sys/net/bridge/bridge-nf-call-$f 2>/dev/null
+done
+
 ip rule del from $NETS lookup $TID pref 90 2>/dev/null
 ip rule del to $NETS lookup $TID pref 90 2>/dev/null
 ip route flush table $TID 2>/dev/null
