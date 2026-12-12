@@ -18,16 +18,11 @@ ROOTFS_KIND=""
 ROOTFS_URL=""
 NAME=""
 
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+# shellcheck source=lib.sh
+. "$SCRIPT_DIR/lib.sh"
+
 # ---------- helpers ----------
-# Messages go to stderr so they never get captured by $(...) command substitution.
-
-c_red()    { printf '\033[31m%s\033[0m\n' "$*" >&2; }
-c_green()  { printf '\033[32m%s\033[0m\n' "$*" >&2; }
-c_yellow() { printf '\033[33m%s\033[0m\n' "$*" >&2; }
-c_blue()   { printf '\033[34m%s\033[0m\n' "$*" >&2; }
-
-# Quote a value for the /system/bin/sh command line used by su -c.
-shq() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
 
 pause() { read -rp "Press Enter to continue..." _ || true; }
 
@@ -35,49 +30,6 @@ confirm() {
     local ans
     read -rp "$1 [y/N]: " ans || return 1
     [[ "$ans" =~ ^[Yy]$ ]]
-}
-
-require_su() {
-    if ! su -c "id -u" 2>/dev/null | grep -q '^0$'; then
-        c_red "Root access not granted. Enable Termux in your KernelSU/Magisk manager and retry."
-        exit 1
-    fi
-}
-
-# Run a command as root
-rsh() { su -c "$1"; }
-
-valid_name() {
-    [[ "$1" =~ ^[a-zA-Z0-9_-]+$ ]]
-}
-
-instance_path() { printf '%s/%s\n' "$BASE_DIR" "$1"; }
-
-instance_exists() {
-    rsh "[ -d $(shq "$(instance_path "$1")") ]"
-}
-
-path_exists() {
-    local p
-    p=$(instance_path "$1")
-    rsh "[ -e $(shq "$p") ] || [ -L $(shq "$p") ]"
-}
-
-is_mountpoint() {
-    rsh "mountpoint -q $(shq "$1") 2>/dev/null || grep -qF $(shq " $1 ") /proc/mounts"
-}
-
-is_mounted() {
-    is_mountpoint "$(instance_path "$1")/proc"
-}
-
-mounts_left() {
-    local dest m
-    dest=$(instance_path "$1")
-    for m in usr/bin/sudo sdcard sys proc dev/pts dev; do
-        is_mountpoint "$dest/$m" && return 0
-    done
-    return 1
 }
 
 list_instances() {
@@ -212,64 +164,6 @@ fetch_rootfs() {
     printf '%s\n' "$cached"
 }
 
-# ---------- mounts ----------
-
-# Android mounts /data with nosuid, which disables setuid sudo inside the
-# chroot. Bind a tmpfs copy over usr/bin/sudo so it can still elevate.
-shim_sudo() {
-    local dest b shim
-    dest=$(instance_path "$1")
-    b="$dest/usr/bin/sudo"
-    rsh "[ -f $(shq "$b") ]" || return 0
-    is_mountpoint "$b" && return 0
-    shim="$BASE_DIR/.shim"
-    rsh "mkdir -p $(shq "$shim")" || return 0
-    is_mountpoint "$shim" || rsh "mount -t tmpfs tmpfs $(shq "$shim")" 2>/dev/null || return 0
-    rsh "cp -af $(shq "$b") $(shq "$shim/$1-sudo") && chmod 4755 $(shq "$shim/$1-sudo")" || return 0
-    rsh "mount --bind $(shq "$shim/$1-sudo") $(shq "$b")" 2>/dev/null || true
-}
-
-mount_instance() {
-    local dest
-    dest=$(instance_path "$1")
-    if is_mounted "$1"; then
-        shim_sudo "$1"
-        return 0
-    fi
-    # Clear leftovers from a partially mounted instance.
-    if ! unmount_instance "$1"; then
-        c_red "Could not clear previous mounts."
-        return 1
-    fi
-    rsh "mkdir -p $(shq "$dest/dev/pts") $(shq "$dest/proc") $(shq "$dest/sys") $(shq "$dest/sdcard")" || return 1
-    rsh "mount -o bind /dev $(shq "$dest/dev")" || { c_red "bind /dev failed"; return 1; }
-    rsh "mount -t devpts devpts $(shq "$dest/dev/pts")" 2>/dev/null \
-        || c_yellow "devpts not mounted (terminal may be limited)"
-    rsh "mount -t proc proc $(shq "$dest/proc")" || {
-        c_red "proc mount failed"
-        unmount_instance "$1"
-        return 1
-    }
-    rsh "mount -t sysfs sys $(shq "$dest/sys")" || {
-        c_red "sysfs mount failed"
-        unmount_instance "$1"
-        return 1
-    }
-    rsh "mount -o bind /sdcard $(shq "$dest/sdcard")" 2>/dev/null || true
-    shim_sudo "$1"
-    return 0
-}
-
-# Android's toybox umount has no -l; try plain first, then lazy as a fallback.
-unmount_instance() {
-    local dest m
-    dest=$(instance_path "$1")
-    for m in usr/bin/sudo sdcard sys proc dev/pts dev; do
-        rsh "umount $(shq "$dest/$m") 2>/dev/null || umount -l $(shq "$dest/$m") 2>/dev/null || true"
-    done
-    ! mounts_left "$1"
-}
-
 # ---------- actions ----------
 
 action_create() {
@@ -307,7 +201,9 @@ action_create() {
 
     # Remove first: resolv.conf can be a symlink into the host.
     rsh "rm -f $(shq "$dest/etc/resolv.conf") $(shq "$dest/etc/hosts")"
-    rsh "printf 'nameserver 8.8.8.8\nnameserver 1.1.1.1\n' > $(shq "$dest/etc/resolv.conf")"
+    # Seed with the device's current resolvers; configure_dns refreshes and
+    # verifies them every time the instance is mounted.
+    write_resolv "$dest" 0 $(dns_candidates)
     rsh "printf '127.0.0.1 localhost\n::1 localhost\n' > $(shq "$dest/etc/hosts")"
     rsh "mkdir -p $(shq "$dest/proc") $(shq "$dest/sys") $(shq "$dest/dev/pts") $(shq "$dest/sdcard") $(shq "$dest/tmp") $(shq "$dest/run")"
     rsh "chmod 1777 $(shq "$dest/tmp")"
@@ -317,10 +213,6 @@ action_create() {
 
 action_mount() {
     pick_instance || return
-    if is_mounted "$NAME"; then
-        c_yellow "Already mounted."
-        return
-    fi
     if mount_instance "$NAME"; then
         c_green "Mounted '$NAME'."
     else
@@ -339,36 +231,15 @@ action_unmount() {
 
 action_enter() {
     pick_instance || return
-    local dest shell login envcmd
-    dest=$(instance_path "$NAME")
-    mount_instance "$NAME" || { c_red "Could not mount '$NAME'."; return; }
-    if rsh "[ -x $(shq "$dest/bin/bash") ]"; then
-        shell=/bin/bash
-        login=--login
-    elif rsh "[ -x $(shq "$dest/bin/sh") ]"; then
-        shell=/bin/sh
-        login=
-    else
-        c_red "No /bin/bash or /bin/sh found in '$NAME'."
-        return
-    fi
-    c_blue "Entering '$NAME' (type 'exit' to return)..."
-    if rsh "[ -x $(shq "$dest/usr/bin/env") ]"; then
-        envcmd="/usr/bin/env -i HOME=/root TERM=$(shq "${TERM:-xterm}") PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-        su -c "chroot $(shq "$dest") $envcmd $(shq "$shell") $login"
-    else
-        su -c "chroot $(shq "$dest") $(shq "$shell") $login"
-    fi
+    enter_instance "$NAME"
 }
 
 action_run() {
     pick_instance || return
-    local dest cmd
+    local cmd
     read -rp "Command to run: " cmd || return
     [ -n "$cmd" ] || return
-    dest=$(instance_path "$NAME")
-    mount_instance "$NAME" || { c_red "Could not mount '$NAME'."; return; }
-    su -c "chroot $(shq "$dest") /bin/sh -c $(shq "$cmd")"
+    enter_instance "$NAME" "$cmd"
     echo
     pause
 }

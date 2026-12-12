@@ -103,24 +103,36 @@ created offline after the first fetch. Rootfs URLs are resolved from the
 upstream release indexes at download time (Ubuntu base, Alpine
 `latest-stable`, and the LXC arm64 image index), which avoids stale/404 links.
 Extraction preserves numeric ownership, and `/etc/resolv.conf` + `/etc/hosts`
-are written fresh.
+are written fresh. DNS is taken from the active Android network (via
+`dumpsys connectivity`) rather than hardcoded public resolvers, and is verified
+inside the chroot on every mount; if the device rewrites or blocks direct
+UDP/53, the scripts fall back to TCP-only DNS (`options use-vc`).
 
 Android mounts `/data` with `nosuid`, which normally breaks setuid `sudo`
 inside the chroot. While an instance is mounted, the scripts bind a tmpfs copy
 over `usr/bin/sudo`, so `sudo` still elevates (`su` and `passwd` remain
 unusable from an unprivileged login).
 
+Entering a shell or running a command uses a private mount namespace
+(`unshare -m`), so every session gets its own `/dev`, `/proc`, `/sys` and sudo
+shim. Concurrent shells cannot stack mounts or tear each other down when one
+exits, and nothing is left mounted afterwards. The explicit **Mount** action
+still makes mounts visible to the whole device until you unmount them.
+
 ### [shell](chroot/shell.sh) — quick enter (**root**)
 One-shot entry into an instance created above, without the menu.
 
 ```bash
-bash chroot/shell.sh [name]        # default: $CHROOT_NAME, then "alpine"
+bash chroot/shell.sh [name]        # default: $CHROOT_NAME, then "ubuntu"
 CHROOT_BASE=/data/local/chroots bash chroot/shell.sh debian
 ```
 
-Mounts `dev`, `proc`, `sys`, `dev/pts`, runs the instance's bash (falling back
-to sh), and unmounts everything on exit/Ctrl-C. `CHROOT_BASE` must match the
-manager.
+Uses the same private mount namespace as the manager: mounts `dev`, `proc`,
+`sys` and `dev/pts` for this shell only, runs the instance's bash (falling
+back to sh), and discards the mounts automatically on exit/Ctrl-C. Safe to run
+alongside other shells and alongside the manager. If the device's kernel
+cannot create mount namespaces, mounts are left in place for the manager to
+unmount. `CHROOT_BASE` must match the manager.
 
 ### [qemu-vm](qemu-vm/qemu-vm.sh)
 Interactive multi-OS QEMU manager for Termux. Guests are x86_64 and run under
