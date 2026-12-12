@@ -230,9 +230,8 @@ mount_instance() {
     # Bind the host devpts instead of mounting a fresh one. A new devpts
     # instance does not contain the terminal's pty node, so /dev/tty cannot be
     # opened inside the chroot and sudo cannot prompt for a password.
-    if ! mount_new "$dest/dev/pts" "mount -o bind /dev/pts $(shq "$dest/dev/pts")"; then
-        c_yellow "Could not bind /dev/pts (terminal may be limited)."
-    fi
+    mount_new "$dest/dev/pts" "mount -o bind /dev/pts $(shq "$dest/dev/pts")" \
+        || c_yellow "Could not bind /dev/pts (terminal may be limited)."
     if ! mount_new "$dest/proc" "mount -t proc proc $(shq "$dest/proc")"; then
         c_red "proc mount failed"
         mount_rollback
@@ -268,6 +267,7 @@ unmount_instance() {
 # Enter an instance in a private mount namespace. Each shell gets its own
 # copy of /dev, /proc, /sys and the sudo shim, so concurrent shells (and the
 # manager's explicit mount state) cannot unmount or stack on each other.
+# Interactive shells also run on a real controlling pty so /dev/tty works.
 # Everything is cleaned up automatically when the shell exits.
 # If COMMAND is given, run it with /bin/sh instead of starting a shell.
 enter_instance() {
@@ -317,7 +317,7 @@ enter_instance() {
         local script_bin
         script_bin=$(command -v script 2>/dev/null || true)
         if [ -n "$script_bin" ]; then
-            su -c "$(shq "$script_bin") -q -c $(shq "$runner") /dev/null"
+            su -c "$(shq "$script_bin") -q -e -c $(shq "$runner") /dev/null"
             return
         fi
         c_yellow "Install util-linux (pkg install util-linux) to enable sudo password prompts."

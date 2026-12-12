@@ -113,6 +113,16 @@ inside the chroot. While an instance is mounted, the scripts bind a tmpfs copy
 over `usr/bin/sudo`, so `sudo` still elevates (`su` and `passwd` remain
 unusable from an unprivileged login).
 
+The chroot binds the host's `devpts` rather than mounting a fresh one, so the
+terminal's pty nodes are visible and `/dev/tty` works inside. Interactive
+shells are also started on a real pty (`util-linux`'s `script`), because
+Magisk/KernelSU `su` does not attach a controlling terminal. Together this
+lets `sudo` prompt for a password inside the chroot, e.g. `sudo su` from an
+`admin` user. If `script` is missing, install it with
+`pkg install util-linux`. If an instance was mounted by an older version and
+`sudo` still reports "a terminal is required", unmount it once and enter
+again.
+
 Entering a shell or running a command uses a private mount namespace
 (`unshare -m`), so every session gets its own `/dev`, `/proc`, `/sys` and sudo
 shim. Concurrent shells cannot stack mounts or tear each other down when one
