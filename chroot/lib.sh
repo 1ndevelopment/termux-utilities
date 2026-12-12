@@ -227,8 +227,11 @@ mount_instance() {
         mount_rollback
         return 1
     fi
-    if ! mount_new "$dest/dev/pts" "mount -t devpts devpts $(shq "$dest/dev/pts")"; then
-        c_yellow "devpts not mounted (terminal may be limited)"
+    # Bind the host devpts instead of mounting a fresh one. A new devpts
+    # instance does not contain the terminal's pty node, so /dev/tty cannot be
+    # opened inside the chroot and sudo cannot prompt for a password.
+    if ! mount_new "$dest/dev/pts" "mount -o bind /dev/pts $(shq "$dest/dev/pts")"; then
+        c_yellow "Could not bind /dev/pts (terminal may be limited)."
     fi
     if ! mount_new "$dest/proc" "mount -t proc proc $(shq "$dest/proc")"; then
         c_red "proc mount failed"
@@ -302,5 +305,23 @@ enter_instance() {
     else
         c_blue "Entering '$name' (type 'exit' to return)..."
     fi
-    su -c "CHROOT_BASE=$(shq "$BASE_DIR") $ns $(shq "$bash_bin") $(shq "$CHROOT_LIB_DIR/enter.sh") $(shq "$name") $(shq "$shell_bin") $(shq "$login") $(shq "${TERM:-xterm}") $(shq "$command")"
+
+    local runner="CHROOT_BASE=$(shq "$BASE_DIR") $ns $(shq "$bash_bin") $(shq "$CHROOT_LIB_DIR/enter.sh") $(shq "$name") $(shq "$shell_bin") $(shq "$login") $(shq "${TERM:-xterm}") $(shq "$command")"
+
+    # Magisk/KernelSU su gives the child a tty on stdin but no controlling
+    # terminal, so /dev/tty cannot be opened. sudo (and anything else that
+    # prompts via /dev/tty) then fails with "a terminal is required".
+    # Run interactive shells under script(1) to give them a real controlling
+    # pty. Commands stay non-interactive and are run directly.
+    if [ -z "$command" ]; then
+        local script_bin
+        script_bin=$(command -v script 2>/dev/null || true)
+        if [ -n "$script_bin" ]; then
+            su -c "$(shq "$script_bin") -q -c $(shq "$runner") /dev/null"
+            return
+        fi
+        c_yellow "Install util-linux (pkg install util-linux) to enable sudo password prompts."
+    fi
+
+    su -c "$runner"
 }
